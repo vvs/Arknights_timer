@@ -124,11 +124,20 @@ class ManagedObservationAdapter:
 
             # An unavailable row cannot authenticate an unseen reader epoch.
             if not same_reader and new_identity is None:
-                snapshot = self._empty(row, "reader epoch not yet verified")
+                reason = ("sample_expired" if row.get("reason") == "sample_expired"
+                          else "reader epoch not yet verified")
+                snapshot = self._empty(row, reason)
             else:
                 mapped = dict(row, sequence=seq)
                 snapshot = normalize_reader_row(mapped, new_identity or self.identity,
                                                 self.source, self.profile)
+                # A raw "observed" label is insufficient: normalization may
+                # withhold all data when lifecycle evidence is missing.
+                if new_identity is not None and snapshot["phase"] not in ("active", "paused"):
+                    snapshot = self._empty(row, "reader epoch not yet verified")
+                    new_identity = None
+                    next_reader, next_reader_attempt = self.reader_id, self.reader_attempt
+                    next_reader_sequence, next_disconnected = self.reader_sequence, self.disconnected
 
         if new_identity is not None:
             self.cursor.rebind(new_identity)

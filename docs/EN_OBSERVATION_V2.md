@@ -163,6 +163,12 @@ pins its supervisor identity, source and profile; it withholds unknown reader
 epochs until an observed row verifies the profile. A new verified reader
 epoch requires a disconnect boundary and increased connection attempt.
 Sequence/clock regressions, reused epochs and malformed rows revoke output.
+A raw observed label alone does not establish a new reader epoch: the
+normalized envelope must contain a classified active or paused battle.
+An unverified observation retains the prior identity and disconnect boundary.
+An expired sample preserves the bounded diagnostic reason 'sample_expired'
+without authenticating a new epoch or exposing data. A later valid sample
+may recover the existing epoch; no freshness threshold is relaxed.
 Startup or cleanup errors go to stderr, not mixed-version stdout; consumers
 must invalidate their projection on EOF/error. Account scope is a caller
 assertion, not account authentication. All existing experimental measurements

@@ -63,7 +63,7 @@ def normalize_reader_row(row, identity, expected_source, expected_profile):
         result["reason"] = reason if reason in (
             "lifecycle_not_playing", "lifecycle_transition_during_sample",
             "lifecycle_controller_mismatch", "lifecycle_binding_changed",
-            "no_active_battle", "not_verified_playing") else "recording unavailable"
+            "no_active_battle", "not_verified_playing", "sample_expired") else "recording unavailable"
         if reason == "lifecycle_not_playing":
             if phase in ("outside_battle", "finished"):
                 result.update(phase="outside", status="ready")

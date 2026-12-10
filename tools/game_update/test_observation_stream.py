@@ -82,6 +82,49 @@ class StreamTests(unittest.TestCase):
         self.assertIsNone(self.a.fresh(110, 30))
         self.a.accept(managed(2))
 
+    def test_observed_label_without_lifecycle_does_not_authenticate(self):
+        r = managed(1)
+        del r["lifecycle_observation"]
+        result = self.a.accept(r)
+        self.assertEqual(result["identity"], PENDING)
+        self.assertEqual(result["phase"], "unavailable")
+        self.assertIsNone(self.a.fresh(110, 30))
+        self.assertEqual(self.a.accept(managed(2, reader="session-b"))["identity"]["session_id"],
+                         "session-b")
+
+    def test_unverified_restart_does_not_consume_epoch(self):
+        self.a.accept(managed(1))
+        self.a.accept(gap(2))
+        r = managed(3, reader="session-b", attempt=2)
+        del r["lifecycle_observation"]
+        self.assertEqual(self.a.accept(r)["identity"]["session_id"], "session-a")
+        self.assertIsNone(self.a.fresh(110, 30))
+        result = self.a.accept(managed(4, reader="session-c", attempt=2))
+        self.assertEqual(result["identity"]["session_id"], "session-c")
+
+    def test_expired_startup_keeps_reason_without_authentication(self):
+        r = managed(1)
+        r.update(status="unavailable", reason="sample_expired",
+                 battle_id=None, stage={}, collections={})
+        result = self.a.accept(r)
+        self.assertEqual(result["reason"], "sample_expired")
+        self.assertEqual(result["identity"], PENDING)
+        self.assertEqual(result["collections"], {})
+        self.assertIsNone(self.a.fresh(110, 30))
+        self.a.accept(managed(2))
+
+    def test_expired_verified_epoch_revokes_data_without_retiring_battle(self):
+        self.a.accept(managed(1))
+        r = managed(2)
+        r.update(status="unavailable", reason="sample_expired",
+                 battle_id=None, stage={}, collections={})
+        result = self.a.accept(r)
+        self.assertEqual(result["reason"], "sample_expired")
+        self.assertEqual(result["identity"]["session_id"], "session-a")
+        self.assertEqual(result["collections"], {})
+        self.assertIsNone(self.a.fresh(110, 30))
+        self.assertEqual(self.a.accept(managed(3))["battle_id"], "battle-a")
+
     def test_connected_outside_and_new_battle(self):
         self.a.accept(managed(1))
         r = managed(2)
