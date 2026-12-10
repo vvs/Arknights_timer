@@ -117,6 +117,36 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(len(self.transports),3)
         self.assertTrue(all(io.closed==1 for io in self.transports))
 
+    def test_lease_expiry_stops_and_never_opens_new_transport(self):
+        self.s.sample()
+        self.readers[0].reason = "native_lease_expiring"
+        row = self.s.sample()
+        self.assert_unavailable(row)
+        self.assertEqual(row["reason"], "native_lease_expiring")
+        self.assertEqual(self.transports[0].closed, 1)
+        self.now = 200
+        self.assertEqual(self.s.sample()["reason"], "native_lease_expiring")
+        self.assertEqual(len(self.transports), 1)
+
+    def test_lease_expiry_retains_deferred_cleanup_ownership(self):
+        self.s.cleanup_wait = 45
+        self.s.sample()
+        original = self.transports[0]
+        original.fail_cleanup = True
+        self.readers[0].reason = "native_lease_expiring"
+        row = self.s.sample()
+        self.assert_unavailable(row)
+        self.assertEqual(row["reason"], "connection_cleanup_pending")
+        self.assertIs(self.s.io, original)
+        self.now = 2
+        original.fail_cleanup = False
+        self.assertEqual(self.s.sample()["reason"], "native_lease_expiring")
+        self.assertEqual(len(self.transports), 1)
+        self.assertIsNone(self.s.io)
+        self.now = 100
+        self.assertEqual(self.s.sample()["reason"], "native_lease_expiring")
+        self.assertEqual(len(self.transports), 1)
+
     def test_cleanup_failure_blocks_new_connection(self):
         self.s.sample()
         self.transports[0].fail_cleanup=True

@@ -26,6 +26,7 @@ TERMINAL = frozenset({
     "metadata_identity_mismatch", "binding_scan_scope_invalid",
     "binding_ambiguous", "binding_discovery_budget", "binding_candidate_limit",
     "binding_scan_response_invalid", "adb_recovery_endpoint_invalid",
+    "native_lease_expiring",
 })
 READINESS_FAILURE = frozenset({
     "process_unavailable", "adb_failed", "adb_transport_unavailable",
@@ -37,6 +38,7 @@ CONNECTION_FAILURE = frozenset({
     "native_eof", "native_channel_closed", "native_count_mismatch",
     "short_native_read", "short_read", "transport_or_decode_failure",
     "class_identity_mismatch", "parent_identity_mismatch", "lifecycle_slot_invalid",
+    "native_lease_expiring",
 })
 
 

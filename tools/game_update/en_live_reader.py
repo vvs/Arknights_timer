@@ -145,6 +145,8 @@ class MemsrvReadOnly(AdbReadOnly):
     transport = "memsrv-v5"
     max_batch = 512  # bounded well below upstream MAX_REQ=8192
     batch_discovery = True
+    # Stop before the existing 90-second remote timeout; never extend it.
+    HOST_LEASE_SECONDS = 75
 
     def __init__(self, adb, serial, binary, digest):
         super().__init__(adb, serial)
@@ -156,6 +158,13 @@ class MemsrvReadOnly(AdbReadOnly):
         self.sock = None
         self.owner_boot = None
         self.remote_exit_pending = False
+        self.lease_started = None
+        self.lease_clock = time.monotonic
+
+    def _check_lease(self):
+        if self.lease_started is not None:
+            require(self.lease_clock() - self.lease_started < self.HOST_LEASE_SECONDS,
+                    "native_lease_expiring")
 
     def bind(self, expected):
         # Check the existing permission prerequisite before accessing maps.
@@ -183,11 +192,13 @@ class MemsrvReadOnly(AdbReadOnly):
         # A single connection only. A device-side time limit also bounds
         # orphan lifetime if the host unexpectedly disappears.
         command = f"exec toybox timeout 90 toybox nc -U -l -s {path} {remote} {self.pid}"
+        self.lease_started = self.lease_clock()
         self.child = subprocess.Popen(self.command + ["shell", "-T", command],
                                       stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.remote_exit_pending = True
         for _ in range(40):
+            self._check_lease()
             require(self.child.poll() is None, "native_helper_exited")
             if self.text("shell", "test -S " + path + " && echo ready || echo pending").strip() == "ready":
                 break
@@ -213,6 +224,7 @@ class MemsrvReadOnly(AdbReadOnly):
 
     def find_controller_signature(self, addr, size, signature):
         """Fixed metadata signature only; return hit addresses, never memory bytes."""
+        self._check_lease()
         from tools.game_update.en_binding import metadata_signature, CHUNK, MAX_HITS
         require(signature==metadata_signature(self.mapping_rows)
                 and 0<size<=CHUNK+15
@@ -234,12 +246,15 @@ class MemsrvReadOnly(AdbReadOnly):
     def _exact(self, size):
         out = bytearray()
         while len(out) < size:
+            self._check_lease()
             data = self.sock.recv(size - len(out))
             require(bool(data), "native_eof")
             out.extend(data)
+        self._check_lease()
         return bytes(out)
 
     def read_many(self, requests):
+        self._check_lease()
         require(0 < len(requests) <= self.max_batch, "read_count_limit")
         for addr, size in requests:
             require(type(addr) is int and type(size) is int and 0 < size <= 192
@@ -407,6 +422,11 @@ class Reader:
                 row["sample_duration_ms"]=captured-started
                 row["observation_age_bound_ms"]=captured-sampled
                 row["lifecycle_observation"]=lifecycle_observation
+            # Optional domains may suppress a local transport error; the lease
+            # must still gate publication of the entire observation.
+            check_lease = getattr(self.io, "_check_lease", None)
+            if check_lease is not None:
+                check_lease()
         except (Unavailable, OSError, ValueError, UnicodeError, struct.error,
                 subprocess.SubprocessError, IndexError,KeyError) as exc:
             self.previous = prior if preserve_epoch else None
@@ -643,6 +663,11 @@ def main():
             if not a.managed:
                 row["transport"] = io.transport
             print(json.dumps(row, allow_nan=False, separators=(",", ":")), flush=True)
+            if (row.get("reason") == "native_lease_expiring"
+                    or (a.managed and reader.last_reason == "native_lease_expiring"
+                        and reader.pending_cleanup is None)):
+                status = 2
+                break
             if i+1 < a.samples:
                 time.sleep(max(0, 1/a.hz - (time.monotonic()-start)))
         if a.managed and (reader.terminal or reader.reader is None):

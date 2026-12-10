@@ -628,3 +628,21 @@ shows DP14 and Stone card x7; endpoint agreement is not a same-frame
 confirmation. Populated unit identity/tile/HP/SP accuracy still needs a
 time-aligned visible reference. Membership is not proof of visibility.
 No account data changes or gameplay inputs were made.
+
+### Pre-expiry host safety lease (P6 maintenance)
+
+The remote helper retains its existing 90-second device-side timeout. A
+host-monotonic 75-second lease starts immediately before helper launch.
+Checks before native requests, during/after receive, and before publication
+withhold the entire sample when the lease expires, even if an optional
+domain swallowed an error. Managed observation treats this as terminal:
+close the owned transport and finish bounded deferred cleanup if required;
+do not start another helper automatically. Unmanaged polling also stops.
+This does not extend the device timeout, change permissions, or relax the
+existing remote-exit proof. In particular a nonzero helper exit on the
+same boot still does not establish process termination. The lease is a
+best-effort early-stop guard, not a hard realtime deadline against host
+suspension or blocked OS calls. Synthetic regressions verify the cutoff,
+late reply rejection, no post-expiry publication, no automatic replacement,
+and retained cleanup ownership. Actual live expiry/cleanup and multi-battle
+endurance have not been retested; no persistent integration is enabled.

@@ -182,6 +182,16 @@ class ReaderTests(unittest.TestCase):
         self.io.mutate = change
         self.assertEqual(self.reader.sample()["reason"],"frame_changed_during_read")
 
+    def test_publication_checks_lease_even_if_core_sample_succeeds(self):
+        def expired():
+            raise Unavailable("native_lease_expiring")
+        self.io._check_lease = expired
+        row = self.reader.sample()
+        self.assertEqual(row["reason"], "native_lease_expiring")
+        self.assertEqual(row["stage"], {})
+        self.assertEqual(row["collections"], {})
+        self.assertIsNone(row["battle_id"])
+
     def test_sample_expiry(self):
         self.clock.step = 251
         self.assertEqual(self.reader.sample()["reason"],"sample_expired")
@@ -413,6 +423,31 @@ class NativeCleanupTests(unittest.TestCase):
         io.owner_boot="11111111-1111-1111-1111-111111111111"
         io.remote_exit_pending=True
         return io
+
+    def test_host_lease_stops_before_remote_timeout(self):
+        io = self.make_transport()
+        io.lease_started = 10
+        io.lease_clock = lambda: 84.999
+        io._check_lease()
+        io.lease_clock = lambda: 85
+        with self.assertRaisesRegex(Unavailable, "native_lease_expiring"):
+            io._check_lease()
+        # No request or socket operation is attempted after the lease.
+        with self.assertRaisesRegex(Unavailable, "native_lease_expiring"):
+            io.read_many([(0, 1)])
+
+    def test_reply_crossing_lease_is_discarded(self):
+        io = self.make_transport()
+        io.lease_started = 0
+        now = [74.9]
+        io.lease_clock = lambda: now[0]
+        class Reply:
+            def recv(self, size):
+                now[0] = 75
+                return b"x"
+        io.sock = Reply()
+        with self.assertRaisesRegex(Unavailable, "native_lease_expiring"):
+            io._exact(1)
 
     def test_reboot_allows_cleanup_without_old_forward(self):
         io=self.make_transport()
