@@ -191,3 +191,23 @@ Stone placement. No candidate leaked into decision-ready projection. Direct
 v2 CLI formatting and failure handling were tested with a synthetic
 supervisor, not a separately authenticated live account. No MAA consumer
 or persistent deployment is enabled.
+
+## Offline replay termination boundary
+
+`observation_replay_boundary.ReplayBoundary` is an offline/synthetic-only
+consumer of caller-supplied v2 JSONL records. It pins one explicit identity;
+it never opens a device, launches a producer, or reconnects a source. Each
+record must be UTF-8 bytes ending in LF (CRLF accepted), with a configurable
+64 KiB default limit (1 MiB maximum). It rejects duplicate JSON keys,
+nonstandard constants, invalid framing, identity mismatches and ordering
+regressions. EOF, explicit close and any parsing/validation failure revoke
+the snapshot and permanently close that replay epoch. Callers must bound
+their reads before supplying records and call close on I/O failure; this
+object does not detect a silent or disconnected producer by itself.
+Existing per-field freshness rules continue to apply between records.
+
+Tests exercise normal and nonzero test-owned child exit, truncated output,
+forced termination, and in-memory protocol faults. These tests establish
+offline consumer invalidation and local test-child reaping only, not Android
+helper termination, transport cleanup or authorization of live collection.
+No live reader or MAA integration uses this module.
