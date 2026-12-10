@@ -192,5 +192,45 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(n, 243)
 
 
+    def test_extended_synthetic_stream_with_expiry_and_duplicate_faults(self):
+        # Virtual timestamps only; no external process or source is accessed.
+        # Each epoch contains valid samples, expired gaps, invalid duplicates,
+        # explicit battle retirement, and a disconnected boundary.
+        n = 0
+        for attempt in range(1, 21):
+            reader = f"synthetic-{attempt}"
+            for battle in range(100):
+                bid = f"battle-{battle}"
+                n += 1
+                r = managed(n, attempt=attempt, reader=reader, battle=bid)
+                accepted = self.a.accept(r)
+                self.assertEqual(accepted["battle_id"], bid)
+                self.assertEqual(self.a.fresh(110, 30)["stage"], {})
+                self.assertIsNone(self.a.fresh(141, 30))
+                n += 1
+                expired = managed(n, attempt=attempt, reader=reader, battle=bid)
+                expired.update(status="unavailable", reason="sample_expired",
+                               battle_id=None, stage={}, collections={})
+                self.assertEqual(self.a.accept(expired)["reason"], "sample_expired")
+                self.assertIsNone(self.a.fresh(110, 30))
+                with self.assertRaises(ValueError):
+                    self.a.accept(r)
+                self.assertIsNone(self.a.inspect())
+                n += 1
+                self.assertEqual(self.a.accept(managed(n, attempt=attempt, reader=reader,
+                                                       battle=bid))["battle_id"], bid)
+                n += 1
+                done = managed(n, attempt=attempt, reader=reader, battle=bid)
+                done.update(status="unavailable", reason="lifecycle_not_playing",
+                            battle_id=None, stage={}, collections={},
+                            lifecycle_observation={"phase": "finished"})
+                self.a.accept(done)
+                self.assertIsNone(self.a.fresh(110, 30))
+            n += 1
+            self.a.accept(gap(n, attempt=attempt))
+            self.assertIsNone(self.a.fresh(110, 30))
+        self.assertEqual(n, 8020)
+
+
 if __name__ == "__main__":
     unittest.main()

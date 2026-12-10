@@ -82,6 +82,43 @@ class ObservationV2Tests(unittest.TestCase):
         self.assertEqual(r["stage"]["slots"]["provenance"], "synthetic")
         self.assertIsNone(self.c.fresh(136, 25))
 
+    def test_delayed_snapshot_keeps_individual_freshness_boundary(self):
+        # A long acquisition bracket is not the age of every field.
+        self.s.update(capture_start_ms=0, captured_ms=300)
+        self.s["stage"]["dp"] = current(0, time=49)
+        self.s["stage"]["slots"] = current(0, time=50)
+        self.s["stage"]["stone_stock"] = current(5, time=299)
+        self.c.accept(self.s)
+        r = self.c.fresh(300, 250)
+        self.assertNotIn("dp", r["stage"])
+        self.assertEqual(r["stage"]["slots"]["value"], 0)
+        self.assertEqual(r["stage"]["stone_stock"]["value"], 5)
+        self.assertNotIn("slots", self.c.fresh(301, 250)["stage"])
+        self.assertIsNone(self.c.fresh(551, 250))
+
+    def test_fresh_entity_does_not_override_expired_membership(self):
+        self.s.update(capture_start_ms=0, captured_ms=300)
+        stones = self.s["collections"]["stones"]
+        stones["membership"] = current("complete", time=49)
+        for entity in stones["entities"]:
+            for field in entity["fields"].values():
+                field["sampled_ms"] = 299
+        self.c.accept(self.s)
+        self.assertNotIn("stones", self.c.fresh(300, 250)["collections"])
+        self.assertEqual(len(self.c.inspect()["collections"]["stones"]["entities"]), 8)
+
+    def test_stale_entity_fields_do_not_borrow_membership_freshness(self):
+        self.s.update(capture_start_ms=0, captured_ms=300)
+        stones = self.s["collections"]["stones"]
+        stones["membership"] = current("complete", time=300)
+        for entity in stones["entities"]:
+            entity["fields"]["tile"]["sampled_ms"] = 49
+            entity["fields"]["origin"]["sampled_ms"] = 300
+        self.c.accept(self.s)
+        r = self.c.fresh(300, 250)["collections"]["stones"]
+        self.assertEqual(len(r["entities"]), 8)
+        self.assertTrue(all(set(e["fields"]) == {"origin"} for e in r["entities"]))
+
     def test_capture_window_invalid(self):
         self.s["stage"]["dp"] = current(0, time=89)
         with self.assertRaises(ValueError):
