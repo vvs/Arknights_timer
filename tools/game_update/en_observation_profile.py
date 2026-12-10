@@ -54,6 +54,14 @@ def load_profile(path=PROFILE_PATH):
         "attack_speed_candidate":7,"base_attack_time_candidate":8,
     }:
         raise ValueError("unsupported cached attribute indices")
+    if data["counter_candidate_fields"] != {
+        "player_side":24,"cost_manager":264,"cost_owner":16,"cost_table":32,"cost_value":16,
+        "life_table":184,"limit_table":192,"deck_table":176,"unit_manager":688,"active_count_table":48,
+        "finished":44,"killed":64,"valid_finished":84,"valid_killed":104,"valid_missed":124,
+        "deck_side":160,"deck_cards":80,"card_deck":16,"card_remaining":24,"card_data":32,"data_id":16,
+        "data_is_token":144,"card_infinite":476,
+    }:
+        raise ValueError("unsupported counter candidate fields")
     return data, hashlib.sha256(raw).hexdigest()
 
 

@@ -327,3 +327,47 @@ set dirty bit for ATK. 20 distinct identity candidates,3 with changing
 SP. Fang SP0?24/25; Wang SP0?50/50. Example frame384: Fang HP1347/1431,
 SP17/25, ATK354 DEF356 RES5; Wang HP1704/1704 SP41/50 ATK804 DEF183 RES5.
 No independent visual comparison in this run.
+
+## P6-I1: essential battlefield counter candidates
+
+Use the optional --counters flag with the native transport. Named fields
+from the exact EN APK metadata and upstream container conventions provide
+DP, life points, deployment limit, active player character count, candidate
+available slots, finished/killed/valid-finished/valid-killed/valid-missed
+counts, and remaining finite Wang Stone card stock. No writes or integrity
+changes. Values with invalid numeric representation or missing sources
+are unavailable rather than replaced by zero. The player side is explicit,
+the cost manager owner is checked, and side dictionaries, arrays, card
+identity, deck ownership and finite-token status are checked. The Stone
+stock is the remaining card count, not the number of deployed Stones or
+a guarantee that deployment is currently possible. A missing Stone card
+does not mean zero inventory. The available-slots derivation is a candidate
+based on limit minus active count, not independently established for all
+stage modifiers and exceptions.
+
+The counter domain has its own frame, acquisition timestamps and guard
+pass, independently of the unit and core frame. Do not treat combined
+domains as a single atomic snapshot. A failed counter read retains valid
+core data. Optional source failures are isolated where possible; final
+structural/frame validation remains mandatory.
+
+Live benchmark resource Obt/Roguelike/RO1/level_rogue1_4-3:120/120 core,
+119/120 counter snapshots accepted, one frame-change rejection, median
+full duration125ms, all eleven candidate fields available in every
+accepted counter sample. DP1-17, lives11, deployment limit7, occupied1-3,
+available4-6, finished/killed/valid-finished/valid-killed0-4, valid-missed0,
+Stone stock0/7/8. Separate screenshot bracket frames2884-2916, capture
+request656ms: HUD11 lives,12/27 enemy progress,0 available slots,14 DP,
+Stone card x7. Lives/slots/progress stable in both observations; DP13->14
+and Stone stock7->6 changed during bracket, and screenshot agrees with
+an endpoint for each, not an exact simultaneous match. Nonzero missed
+count and distinction of raw/valid finished/killed semantics remain
+unverified by external evidence.
+
+Afterward tightened nested TokenCard namespace validation to the extracted
+empty namespace, isolated optional discovery failures and added nine
+synthetic tests. The combined benchmark encountered no_active_battle in
+all100 attempts, so final class restriction and combined latency have
+not yet been verified on an active battle. No game inputs or helper
+persistence. I1 first readings and HUD corroboration achieved; full
+acceptance remains open until those limitations are addressed.

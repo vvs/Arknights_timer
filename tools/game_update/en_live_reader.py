@@ -284,7 +284,7 @@ def decode_clock(frame_raw, fp_raw, float_raw, delta_raw):
 
 class Reader:
     def __init__(self, io, binding, clock=monotonic_ms, stage_index=None, units=False, unit_tiles=False, unit_details=False,
-                 unit_attributes=False, cached_stats=False):
+                 unit_attributes=False, cached_stats=False, counters=False):
         self.io, self.b, self.clock = io, binding, clock
         self.stage_index = stage_index
         self.units = units
@@ -292,6 +292,7 @@ class Reader:
         self.unit_details = unit_details
         self.unit_attributes = unit_attributes
         self.cached_stats = cached_stats
+        self.counters = counters
         self.klass = int(binding["class_address"], 16)
         self.sf = int(binding["static_fields_address"], 16)
         self.signature = struct.pack("<QQ", *(int(x, 16) for x in binding["metadata_name_pointers"]))
@@ -397,6 +398,15 @@ class Reader:
             except (ValueError, OSError, UnicodeError, struct.error,
                     subprocess.SubprocessError, IndexError):
                 unit_observation = {"status":"unavailable","reason":"unit_validation_failed"}
+        counter_observation = None
+        if self.counters:
+            from tools.game_update.en_battle_counters import collect as collect_counters, CounterError
+            try:
+                counter_observation = collect_counters(io,obj,sched,self.sf,guards,before,self.clock)
+            except (CounterError,Unavailable) as exc:
+                counter_observation = {"status":"unavailable","reason":str(exc)}
+            except (ValueError,OSError,UnicodeError,struct.error,subprocess.SubprocessError,IndexError,KeyError):
+                counter_observation = {"status":"unavailable","reason":"counter_validation_failed"}
         require(io.identity() == self.b["process"], "process_identity_changed")
         captured = self.clock()
         require(captured >= sampled >= started, "clock_regressed")
@@ -424,6 +434,8 @@ class Reader:
                 result["stage_reference"] = dict(reference)
         if unit_observation is not None:
             result["unit_observation"] = unit_observation
+        if counter_observation is not None:
+            result["counter_observation"] = counter_observation
         return result
 
     def _level_binding(self, obj):
@@ -455,6 +467,7 @@ def main():
     p.add_argument("--unit-details", action="store_true", help="experimental plain combat fields and identity candidates")
     p.add_argument("--unit-attributes", action="store_true", help="experimental plain location/direction/finish/max-SP fields")
     p.add_argument("--cached-stats", action="store_true", help="experimental current SP and cached combat stats")
+    p.add_argument("--counters", action="store_true", help="experimental independently guarded battlefield counters")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--hz", type=float, default=5)
     a = p.parse_args()
@@ -475,9 +488,10 @@ def main():
         require(not a.unit_details or a.units, "unit_details_require_units")
         require(not a.unit_attributes or a.unit_details, "unit_attributes_require_details")
         require(not a.cached_stats or a.unit_attributes, "cached_stats_require_attributes")
+        require(not a.counters or bool(a.memsrv), "counters_require_native_transport")
         reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index,
                         units=a.units, unit_tiles=a.unit_tiles, unit_details=a.unit_details,
-                        unit_attributes=a.unit_attributes, cached_stats=a.cached_stats)
+                        unit_attributes=a.unit_attributes, cached_stats=a.cached_stats, counters=a.counters)
         for i in range(a.samples):
             start = time.monotonic()
             row = reader.sample()
