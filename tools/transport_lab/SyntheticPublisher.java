@@ -11,8 +11,9 @@ public final class SyntheticPublisher {
             throw new IllegalArgumentException("fixture endpoint");
         int hz = Integer.parseInt(args[1]), count = Integer.parseInt(args[2]);
         String mode = args[3];
-        if (hz < 30 || hz > 120 || count < 1 || count > 1200
-                || !(mode.equals("normal") || mode.equals("stall") || mode.equals("partial")))
+        if (hz < 30 || hz > 120 || count < 2 || count > 60 * hz
+                || !(mode.equals("normal") || mode.equals("stall") || mode.equals("partial")
+                     || mode.equals("abort")))
             throw new IllegalArgumentException("fixture bounds");
         LocalSocket socket = new LocalSocket();
         try {
@@ -35,6 +36,8 @@ public final class SyntheticPublisher {
                     out.write(data, 0, 10); out.flush(); break;
                 }
                 out.write(data); out.flush();
+                // Deliberate abnormal termination of this test-owned producer.
+                if (i == count && mode.equals("abort")) System.exit(17);
             }
             if (mode.equals("stall")) Thread.sleep(300);
         } finally { socket.close(); }

@@ -63,3 +63,24 @@ sessions completed successfully. These short tests neither establish that
 rate bound for all conditions nor calibrate any existing game source or
 continuous publisher session. No live reader or MAA integration uses
 this module.
+
+## Bounded endurance and interruption trial
+
+Add `--endurance` to the same benchmark invocation. This selects a
+60-second, 120 Hz standalone stream and three fault/replacement pairs:
+deliberate nonzero producer exit (17, without normal socket shutdown),
+producer silence, and truncated frame. Every replacement uses its own
+test socket and fresh mailbox; no previous session may regain validity.
+The trial checks exact synthetic frame counts, ordering, terminal
+invalidation and owned cleanup. A 100 ms whole-frame deadline remains
+unchanged. The Java fixture is bounded to at most 60 seconds of samples.
+
+The measured replacement gap starts at receiver termination and ends
+at the first complete frame of the subsequent test connection; it
+includes fixture teardown and startup. This is controlled benchmark
+recovery, not a production reconnect supervisor. The host CPU metric
+is process CPU time divided by measured receiving/polling wall time
+(one logical core = 100%); it excludes ADB and Android CPU and does
+not measure their memory consumption. Benchmark diagnostic arrays are
+bounded by the experiment duration, unlike the single-slot mailbox.
+No device-wide disconnection or game process is used.

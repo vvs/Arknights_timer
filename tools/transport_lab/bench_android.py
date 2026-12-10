@@ -34,7 +34,7 @@ def build(args, directory):
                    check=True, timeout=20)
 
 
-def experiment(adb, directory):
+def experiment(adb, directory, *, endurance=False):
     def run(args):
         return subprocess.run(adb+args, check=True, timeout=8, capture_output=True)
 
@@ -51,9 +51,18 @@ def experiment(adb, directory):
         run(["push", str(directory / "classes.dex"), dex])
         run(["shell", f"chmod 400 {dex}"])
         old = None
-        for hz, count, mode in [(30, 60, "normal"), (60, 120, "normal"),
-                                (120, 720, "normal"), (120, 12, "stall"),
-                                (120, 12, "partial"), (120, 120, "normal")]:
+        previous_terminal = None
+        previous_mode = None
+        cases = [(30, 60, "normal"), (60, 120, "normal"),
+                 (120, 720, "normal"), (120, 12, "stall"),
+                 (120, 12, "partial"), (120, 120, "normal")]
+        if endurance:
+            # At most 60s per fixture, plus three bounded fault/replacement pairs.
+            cases = [(120, 7200, "normal")]
+            for fault in ("abort", "stall", "partial"):
+                cases.extend([(120, 120, fault), (120, 240, "normal")])
+        for hz, count, mode in cases:
+            lease_s = max(15, (count + hz - 1) // hz + 5)
             name = "transport-lab-" + secrets.token_hex(12)
             spec = "localabstract:" + name
             child = listener = conn = thread = None
@@ -69,7 +78,7 @@ def experiment(adb, directory):
                 run(["reverse", "--no-rebind", spec, f"tcp:{port}"])
                 owned = True
                 child = subprocess.Popen(
-                    adb+["shell", "-T", f"CLASSPATH={dex} toybox timeout 15 "
+                    adb+["shell", "-T", f"CLASSPATH={dex} toybox timeout {lease_s} "
                          f"app_process /system/bin SyntheticPublisher {name} {hz} {count} {mode}"],
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE)
@@ -86,9 +95,11 @@ def experiment(adb, directory):
                         finished.append(time.perf_counter_ns())
 
                 thread = threading.Thread(target=receive)
+                cpu_start = time.process_time_ns()
+                host_start = time.perf_counter_ns()
                 thread.start()
                 last = misses = 0
-                end = time.perf_counter() + 12
+                end = time.perf_counter() + lease_s - 2
                 while thread.is_alive() and time.perf_counter() < end:
                     t = time.perf_counter_ns()
                     value = slot.latest_received(100_000_000)
@@ -100,17 +111,19 @@ def experiment(adb, directory):
                         misses += 1
                     time.sleep(.002)
                 thread.join(1)
+                host_elapsed_ns = time.perf_counter_ns() - host_start
+                host_cpu_ns = time.process_time_ns() - cpu_start
                 verify(not thread.is_alive(), "receiver did not stop")
                 verify(slot.latest_received(10**12) is None, "closed slot retained sample")
                 if old is not None:
                     verify(old.latest_received(10**12) is None, "old slot reopened")
                 old = slot
-                expected = {"normal": [], "stall": ["TimeoutError"],
+                expected = {"normal": [], "abort": [], "stall": ["TimeoutError"],
                             "partial": ["EOFError"]}[mode]
                 verify(errors == expected, (mode, errors))
                 verify(len(samples) == count-(mode=="partial"), (mode, len(samples)))
                 rc = child.wait(timeout=4)
-                verify(rc == 0, (mode, rc))
+                verify(rc == (17 if mode == "abort" else 0), (mode, rc))
                 intervals = [b.received_ns-a.received_ns for a,b in zip(samples,samples[1:])]
                 producer = [b.producer_ns-a.producer_ns for a,b in zip(samples,samples[1:])]
                 result = dict(hz=hz, mode=mode, frames=len(samples), errors=errors,
@@ -118,8 +131,16 @@ def experiment(adb, directory):
                               producer_interval=stats(producer), query=stats(queries),
                               query_count=len(queries), no_sample_queries=misses,
                               actual_hz=round((len(samples)-1)*1e9/sum(intervals),2),
+                              host_cpu_s=round(host_cpu_ns/1e9,4),
+                              host_cpu_one_core_pct=round(100*host_cpu_ns/host_elapsed_ns,3),
+                              payload_bytes=len(samples)*4911,
                               terminal_after_last_receipt_ms=round(
                                   (finished[0]-samples[-1].received_ns)/1e6,3))
+                if previous_mode in ("abort", "stall", "partial"):
+                    result["replacement_first_frame_ms"] = round(
+                        (samples[0].received_ns - previous_terminal)/1e6,3)
+                previous_terminal = finished[0]
+                previous_mode = mode
                 results.append(result)
                 print(json.dumps(result), flush=True)
             finally:
@@ -142,7 +163,7 @@ def experiment(adb, directory):
                         try:
                             if child.poll() is None:
                                 try:
-                                    child.wait(timeout=16)
+                                    child.wait(timeout=lease_s+1)
                                 except subprocess.TimeoutExpired:
                                     child.kill()
                                     child.wait(timeout=5)
@@ -167,13 +188,15 @@ def main():
     parser.add_argument("--serial", required=True)
     parser.add_argument("--sdk", required=True, type=Path)
     parser.add_argument("--javac", required=True, type=Path)
+    parser.add_argument("--endurance", action="store_true",
+                        help="60s test and bounded fault/replacement cases")
     args = parser.parse_args()
     directory = Path(".cache") / ("transport-lab-" + secrets.token_hex(5))
     directory.mkdir(parents=True, exist_ok=False)
     build(args, directory)
     clock = time.get_clock_info("perf_counter")
     print("Fixture", directory.resolve(), "host clock", clock, flush=True)
-    results = experiment([str(args.adb), "-s", args.serial], directory)
+    results = experiment([str(args.adb), "-s", args.serial], directory, endurance=args.endurance)
     path = directory / "results.json"
     with path.open("x", encoding="utf-8") as f:
         json.dump({"host_clock": vars(clock), "results": results}, f, indent=2)
