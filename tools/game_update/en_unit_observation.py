@@ -43,8 +43,24 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
     roots = list(core_guard_requests)
     expected = list(core_guard_values)
     dynamic = []
+    discovery = {}
+    def prefetch(requests):
+        if not getattr(io, "batch_discovery", False):
+            return
+        pending = list(dict.fromkeys(r for r in requests if r not in discovery))
+        if pending:
+            values = batches(io, pending)
+            check(len(values) == len(pending), "unit_response_length")
+            discovery.update(zip(pending, values))
+
     def remember(addr, size, raw=None):
-        value = io.read(addr, size) if raw is None else raw
+        request = (addr, size)
+        if raw is None:
+            if request not in discovery:
+                discovery[request] = io.read(addr, size)
+            value = discovery[request]
+        else:
+            value = raw
         roots.append((addr, size))
         expected.append(value)
         return value
@@ -78,6 +94,8 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
         check(unpack_q(remember(array+o["array_length"],8)) == cols*rows,
               "map_array_length_mismatch")
         pointers = []
+        prefetch([(array+o["array_items"]+i*8,min(24,cols*rows-i)*8)
+                  for i in range(0,cols*rows,24)])
         for i in range(0,cols*rows,24):
             size = min(24,cols*rows-i)*8
             pointers.extend(struct.unpack("<"+"Q"*(size//8),remember(array+o["array_items"]+i*8,size)))
@@ -104,6 +122,8 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
         else:
             check(count == 0,"unit_array_missing")
         members = []
+        prefetch([(array+o["array_items"]+i*8,min(24,count-i)*8)
+                  for i in range(0,count,24)])
         for i in range(0,count,24):
             size = min(24,count-i)*8
             raw = remember(array+o["array_items"]+i*8,size)
@@ -113,10 +133,11 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
         seen.update(members)
         entities = []
         partial = False
-        for i, member in enumerate(members):
+        layouts = {}
+        prefetch([(member,8) for member in members])
+        for member in members:
             klass = ptr(member)
             name, namespace = class_identity(klass)
-            item = {"sample_member_index":i,"class_name":name}
             accepted = (name,namespace) == (class_name,"Torappu.Battle")
             character_layout = accepted and kind == "allies"
             if kind == "allies" and (name,namespace) == ("Token","Torappu.Battle"):
@@ -134,6 +155,40 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
                         accepted = True
                         character_layout = class_identity(ancestor) == ("Character","Torappu.Battle")
                         break
+            layouts[member] = (name, accepted, character_layout)
+
+        # Discover known fields in phases; class checks precede any field read.
+        requests = []
+        for member,(name,accepted,character_layout) in layouts.items():
+            if accepted:
+                requests.append((member+o["entity_id"],8))
+                if details and (character_layout or kind == "enemies"):
+                    requests.extend([(member+o["character_created" if character_layout else "enemy_created"],8),
+                                     (member+o["entity_respawn_count"],4)])
+            if tile_index is not None and (character_layout or (kind == "enemies" and accepted)):
+                requests.append((member+o["character_root_tile" if character_layout else "enemy_current_tile"],8))
+        prefetch(requests)
+        strings = [ptr(member+o["entity_id"]) for member,(_,accepted,_) in layouts.items() if accepted]
+        strings = list(dict.fromkeys(string for string in strings if string))
+        prefetch([(string,8) for string in strings])
+        for string in strings:
+            identity(string,("String","System"))
+        prefetch([(string+OFFSET["string_length"],4) for string in strings])
+        requests = []
+        for string in strings:
+            length = unpack_i(remember(string+OFFSET["string_length"],4))
+            if 0 < length <= 96:
+                requests.append((string+OFFSET["string_data"],length*2))
+        if tile_index is not None:
+            for member,(_,accepted,character_layout) in layouts.items():
+                if character_layout or (kind == "enemies" and accepted):
+                    tile = ptr(member+o["character_root_tile" if character_layout else "enemy_current_tile"])
+                    if tile in tile_index:
+                        requests.append((tile,8))
+        prefetch(requests)
+        for i,member in enumerate(members):
+            name,accepted,character_layout = layouts[member]
+            item = {"sample_member_index":i,"class_name":name}
             if accepted:
                 string = ptr(member+o["entity_id"])
                 if string:

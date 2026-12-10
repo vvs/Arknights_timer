@@ -238,3 +238,25 @@ in100 attempts, so improved live acceptance and throughput are not yet
 established. Regression tests cover the larger packed read and bounds,
 frame rejection, final-pass HP, invalid numeric fields, identity scope and
 creation/respawn changes, and graphic agreement fixtures.
+
+## Active packed confirmation and batched discovery
+
+Active packed-confirmation run: 120 attempts, 39 valid core observations,
+33 accepted unit snapshots (84.6% of active samples), 6 binding-change
+rejections, no unit-frame-change rejections. Then 25 not_verified_playing
+and 56 no_active_battle observations. This provides a real battle-exit
+sequence, not a complete cross-battle lifecycle test.
+
+Native discovery now batches named fields after class checks, with per-sample
+read reuse and final guard revalidation. Array, object, string, ancestry,
+identity and age checks are retained. The next live run collected 150/150
+core observations and 115/150 detailed unit snapshots (76.7%), with 34
+binding-change and one frame-change rejection. Median full sample125ms
+versus187ms in the preceding packed-confirmation run (different battles,
+not a controlled speed comparison). Median age bound94ms. 33 identity
+candidates,32 recurring,18 with HP changes,18 with position changes and
+six with changed collection indices. No observed ID/type conflicts.
+1034/1064 enemy previous-position/tile pairs round to the same tile;
+the remaining30 differ by at most0.581 grid units on either axis.
+The two fields represent different time/position semantics; no forced
+rounding or independent visual validation. All173 combined tests pass.

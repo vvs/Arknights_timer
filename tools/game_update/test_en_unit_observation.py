@@ -91,6 +91,7 @@ class Fixture:
         self.data[0x9400+o["array_items"],48]=b"".join(q(a) for a in addresses)
         for a in addresses:
             self.object(a,0x9600,("Tile","Torappu.Battle"))
+            self.setptr(a+o["tile_graphic"],0)
         self.setptr(0x8000+o["character_root_tile"],addresses[4])
         self.setptr(0x8100+o["character_root_tile"],addresses[5])
         self.setptr(0x8200+o["enemy_current_tile"],addresses[2])
@@ -268,6 +269,36 @@ class UnitObservationTests(unittest.TestCase):
         f.data[0xc400+f.o["graphic_grid"],8]=struct.pack("<ii",0,0)
         x=f.collect(tiles=True,details=True)
         self.assertFalse(x["collections"]["allies"]["entities"][0]["tile_graphic_agreement"])
+
+    def test_batched_discovery_matches_serial(self):
+        f=Fixture();f.add_details();f.add_map()
+        serial=f.collect(tiles=True,details=True)
+        f.batch_discovery=True
+        f.max_batch=512
+        requests=[]
+        original=f.read_many
+        def read_many(req):
+            requests.append(list(req))
+            return original(req)
+        f.read_many=read_many
+        batch=f.collect(tiles=True,details=True)
+        self.assertEqual(serial["collections"],batch["collections"])
+        self.assertEqual(serial["map_dimensions"],batch["map_dimensions"])
+        self.assertTrue(any(len(req)>1 for req in requests[:-1]))
+        self.assertEqual(requests[-1][0],requests[-1][-1])
+
+    def test_batched_discovery_rejects_changed_binding(self):
+        f=Fixture();f.add_details();f.add_map()
+        f.batch_discovery=True;f.max_batch=512
+        original=f.read_many
+        def read_many(req):
+            frame=(f.static+OFFSET["clock_frame"],4)
+            if req[0]==frame and req[-1]==frame:
+                f.setptr(0x8000+f.o["character_root_tile"],0xa000)
+            return original(req)
+        f.read_many=read_many
+        with self.assertRaisesRegex(UnitReadError,"unit_binding_changed"):
+            f.collect(tiles=True,details=True)
 
     def test_collection_root_change_rejected(self):
         f=Fixture()

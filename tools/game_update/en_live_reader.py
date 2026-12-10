@@ -146,6 +146,7 @@ class MemsrvReadOnly(AdbReadOnly):
     """
     transport = "memsrv-v5"
     max_batch = 512  # bounded well below upstream MAX_REQ=8192
+    batch_discovery = True
 
     def __init__(self, adb, serial, binary, digest):
         super().__init__(adb, serial)
@@ -195,6 +196,11 @@ class MemsrvReadOnly(AdbReadOnly):
         self.sock = socket.create_connection(("127.0.0.1", int(port)), timeout=3)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         require(self._exact(8) == b"AKMSRV5\n", "native_protocol_mismatch")
+
+    def class_identity(self, klass):
+        name, ns = struct.unpack("<QQ", self.read(klass + OFFSET["class_identity"], 16))
+        return tuple(raw.split(b"\0",1)[0].decode("ascii")
+                     for raw in self.read_many([(name,96),(ns,96)]))
 
     def _exact(self, size):
         out = bytearray()
