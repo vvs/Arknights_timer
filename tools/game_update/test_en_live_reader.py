@@ -415,6 +415,63 @@ class ProfileAndStageTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+class ReadableRegionRefreshTests(unittest.TestCase):
+    def make_io(self):
+        io = AdbReadOnly("fake","fixture")
+        io.pid = 42
+        io.bound_identity = {"pid":42,"start_ticks":7,"boot_id":"fixture"}
+        io.regions = [(0x1000,0x2000)]
+        io.mapping_rows = [(0x1000,0x2000,"rw-p",0,"fixture")]
+        io.identity = lambda: dict(io.bound_identity)
+        io.text = lambda *args: "1000-2000 rw-p 00000000 00:00 0 fixture\n3000-4000 rw-p 00000000 00:00 0 new"
+        io.region_clock = lambda: 10
+        return io
+
+    def test_rejected_region_only_refreshes_between_samples(self):
+        io = self.make_io()
+        self.assertFalse(io.refresh_regions_if_requested())
+        with self.assertRaisesRegex(Unavailable,"unmapped_read"):
+            io._validate_read_region(0x3000,8)
+        self.assertTrue(io.region_refresh_pending)
+        self.assertTrue(io.refresh_regions_if_requested())
+        io._validate_read_region(0x3000,8)
+        self.assertEqual(io.mapping_rows,[(0x1000,0x2000,"rw-p",0,"fixture")])
+
+    def test_invalid_request_never_requests_refresh(self):
+        io = self.make_io()
+        for addr,size in ((0,8),(True,8),(0x1000,193),(0x1000,0)):
+            with self.assertRaisesRegex(Unavailable,"invalid_read_request"):
+                io._validate_read_region(addr,size)
+        self.assertFalse(io.region_refresh_pending)
+
+    def test_identity_change_never_adopts_new_mappings(self):
+        io = self.make_io()
+        io.region_refresh_pending = True
+        old = list(io.regions)
+        identities = iter([dict(io.bound_identity),dict(io.bound_identity,start_ticks=8)])
+        io.identity = lambda: next(identities)
+        with self.assertRaisesRegex(Unavailable,"process_identity_changed"):
+            io.refresh_regions_if_requested()
+        self.assertEqual(io.regions,old)
+
+    def test_refresh_cooldown_and_budget(self):
+        io = self.make_io()
+        io.region_refresh_pending = True
+        self.assertTrue(io.refresh_regions_if_requested())
+        io.region_refresh_pending = True
+        self.assertFalse(io.refresh_regions_if_requested())
+        self.assertTrue(io.region_refresh_pending)
+        io.region_clock = lambda: 12
+        self.assertTrue(io.refresh_regions_if_requested())
+        io.region_refresh_pending = True
+        io.region_clock = lambda: 14
+        self.assertTrue(io.refresh_regions_if_requested())
+        io.region_refresh_pending = True
+        io.region_clock = lambda: 100
+        self.assertFalse(io.refresh_regions_if_requested())
+        self.assertEqual(io.region_refresh_attempts,3)
+
+
 class NativeCleanupTests(unittest.TestCase):
     def make_transport(self):
         io = MemsrvReadOnly("fake","fixture","fake","0"*64)

@@ -14,6 +14,7 @@ import shlex
 import struct
 import socket
 import subprocess
+import sys
 import time
 import uuid
 
@@ -57,6 +58,11 @@ class AdbReadOnly:
         self.command = [str(adb), "-s", serial]
         self.pid = None
         self.regions = []
+        self.bound_identity = None
+        self.region_refresh_pending = False
+        self.region_refresh_attempts = 0
+        self.region_refresh_last = None
+        self.region_clock = time.monotonic
 
     def run(self, *args, timeout=10):
         p = subprocess.run(self.command + list(args), capture_output=True, timeout=timeout)
@@ -103,15 +109,46 @@ class AdbReadOnly:
         self.pid = expected["pid"]
         from tools.game_update.en_binding import parse_maps
         self.mapping_rows = parse_maps(self.text("shell", "cat", f"/proc/{self.pid}/maps").splitlines())
+        require(self.identity() == expected, "process_identity_changed")
         self.regions = [(s,e) for s,e,mode,_,_ in self.mapping_rows if mode.startswith("r")]
+        self.bound_identity = dict(expected)
+        self.region_refresh_pending = False
+        self.region_refresh_attempts = 0
+        self.region_refresh_last = None
+
+    def _validate_read_region(self, addr, size):
+        require(type(addr) is int and addr > 0 and type(size) is int
+                and 0 < size <= 192, "invalid_read_request")
+        if not any(a <= addr and addr + size <= z for a, z in self.regions):
+            self.region_refresh_pending = True
+            raise Unavailable("unmapped_read")
+
+    def refresh_regions_if_requested(self):
+        # Refresh only between samples after a rejected named request.
+        # Binding discovery retains its original mapping_rows and scan scope.
+        if not self.region_refresh_pending or self.region_refresh_attempts >= 3:
+            return False
+        now = self.region_clock()
+        if self.region_refresh_last is not None and now - self.region_refresh_last < 2:
+            return False
+        require(self.bound_identity is not None and self.identity() == self.bound_identity,
+                "process_identity_changed")
+        self.region_refresh_pending = False
+        self.region_refresh_attempts += 1
+        self.region_refresh_last = now
+        from tools.game_update.en_binding import parse_maps
+        rows = parse_maps(self.text("shell", "cat", f"/proc/{self.pid}/maps").splitlines())
+        require(self.identity() == self.bound_identity, "process_identity_changed")
+        regions = [(s,e) for s,e,mode,_,_ in rows if mode.startswith("r")]
+        require(bool(regions), "readable_mapping_unavailable")
+        self.regions = regions
+        return True
 
     def read_many(self, requests):
         require(0 < len(requests) <= 64, "read_count_limit")
         commands = []
         for addr, size in requests:
-            require(type(addr) is int and type(size) is int and 0 < size <= 192
-                    and any(a <= addr and addr + size <= z for a, z in self.regions),
-                    "unmapped_read")
+            self._validate_read_region(addr, size)
             commands.append(f"dd if=/proc/{self.pid}/mem bs=1 skip={addr} count={size} 2>/dev/null")
         raw = self.run("exec-out", " && ".join(commands))
         require(len(raw) == sum(n for _, n in requests), "short_read")
@@ -257,9 +294,7 @@ class MemsrvReadOnly(AdbReadOnly):
         self._check_lease()
         require(0 < len(requests) <= self.max_batch, "read_count_limit")
         for addr, size in requests:
-            require(type(addr) is int and type(size) is int and 0 < size <= 192
-                    and any(a <= addr and addr + size <= z for a, z in self.regions),
-                    "unmapped_read")
+            self._validate_read_region(addr, size)
         require(self.sock is not None, "native_channel_closed")
         try:
             self.sock.sendall(struct.pack("<QQ", 0xfffffffffffffffe, len(requests))
@@ -350,7 +385,7 @@ def decode_clock(frame_raw, fp_raw, float_raw, delta_raw):
 
 class Reader:
     def __init__(self, io, binding, clock=monotonic_ms, stage_index=None, units=False, unit_tiles=False, unit_details=False,
-                 unit_attributes=False, cached_stats=False, counters=False, lifecycle=False):
+                 unit_attributes=False, cached_stats=False, counters=False, lifecycle=False, stones=False):
         automatic = binding is None
         if automatic:
             from tools.game_update.en_binding import discover
@@ -366,6 +401,7 @@ class Reader:
         self.cached_stats = cached_stats
         self.counters = counters
         self.lifecycle = lifecycle
+        self.stones = stones
         self.klass = int(binding["class_address"], 16)
         self.sf = int(binding["static_fields_address"], 16)
         self.signature = struct.pack("<QQ", *(int(x, 16) for x in binding["metadata_name_pointers"]))
@@ -391,6 +427,12 @@ class Reader:
         prior_generation = self.generation
         preserve_epoch = False
         try:
+            check_lease = getattr(self.io, "_check_lease", None)
+            if check_lease is not None:
+                check_lease()
+            refresh = getattr(self.io, "refresh_regions_if_requested", None)
+            if refresh is not None:
+                refresh()
             if self.lifecycle:
                 lifecycle_key,lifecycle_observation = observe_lifecycle(self)
                 require(lifecycle_observation["phase"] in ("playing","paused","playing_pause_unknown"),
@@ -519,6 +561,31 @@ class Reader:
             except (ValueError, OSError, UnicodeError, struct.error,
                     subprocess.SubprocessError, IndexError):
                 unit_observation = {"status":"unavailable","reason":"unit_validation_failed"}
+        stone_observation = None
+        if self.stones:
+            from tools.game_update.en_stone_observation import collect as collect_stones, StoneReadError
+            try:
+                stone_observation = collect_stones(
+                    io, obj, self.sf, guards, before, self.clock,
+                    reader_session_id=self.session,
+                    battle_id=f"{self.session}-{next_generation}",
+                    stage_requests=fields)
+                confirmed = stone_observation.pop("_stage_confirmation")
+                sf, sfp, ssec, sdelta = decode_clock(*confirmed[:4])
+                require(sf == stone_observation["frame"] and sf >= frame,
+                        "stone_stage_frame_mismatch")
+                stotal = struct.unpack("<i", confirmed[4])[0]
+                require(0 <= stotal <= 10000, "stone_stage_total_invalid")
+                frame, fp, sec, delta, total = sf, sfp, ssec, sdelta, stotal
+                if unit_observation and unit_observation.get("status") == "candidate_observed":
+                    unit_observation["stage_alignment"] = (
+                        "same_frame_guarded_pass" if unit_observation["frame"] == frame
+                        else "independently_frame_guarded")
+            except (StoneReadError, Unavailable) as exc:
+                stone_observation = {"status":"unavailable","reason":str(exc)}
+            except (ValueError,OSError,UnicodeError,struct.error,
+                    subprocess.SubprocessError,IndexError,KeyError):
+                stone_observation = {"status":"unavailable","reason":"stone_validation_failed"}
         counter_observation = None
         if self.counters:
             from tools.game_update.en_battle_counters import collect as collect_counters, CounterError
@@ -562,6 +629,8 @@ class Reader:
             result["unit_observation"] = unit_observation
         if counter_observation is not None:
             result["counter_observation"] = counter_observation
+        if stone_observation is not None:
+            result["stone_observation"] = stone_observation
         return result
 
     def _level_binding(self, obj):
@@ -596,8 +665,13 @@ def main():
     p.add_argument("--unit-attributes", action="store_true", help="experimental plain location/direction/finish/max-SP fields")
     p.add_argument("--cached-stats", action="store_true", help="experimental current SP and cached combat stats")
     p.add_argument("--counters", action="store_true", help="experimental independently guarded battlefield counters")
+    p.add_argument("--stones", action="store_true", help="experimental S3 Stone position registry candidates")
     p.add_argument("--lifecycle", action="store_true", help="experimental explicit controller lifecycle checks")
     p.add_argument("--managed", action="store_true", help="bounded connection recovery")
+    p.add_argument("--contract-v2", action="store_true",
+                   help="emit only v2 experimental observation envelopes")
+    p.add_argument("--account-scope", choices=("MAIN","ALT","FUN"),
+                   help="explicit caller-supplied account scope, never auto-detected")
     p.add_argument("--recover-adb", action="store_true",
                    help="reconnect only the explicit loopback TCP endpoint; never change permissions")
     p.add_argument("--cleanup-wait", type=int, default=45,
@@ -616,6 +690,9 @@ def main():
                 or (not a.discover_binding and a.binding and a.sha256),
                 "binding_mode_invalid")
         require(not a.recover_adb or a.managed, "adb_recovery_requires_managed")
+        require(not a.contract_v2 or (a.managed and a.lifecycle and a.account_scope),
+                "contract_v2_requires_managed_lifecycle_and_account_scope")
+        require(not a.account_scope or a.contract_v2, "account_scope_requires_contract_v2")
         require(0 <= a.cleanup_wait <= 120, "invalid_cleanup_budget")
         require(a.cleanup_wait == 45 or (a.managed and a.recover_adb),
                 "cleanup_budget_requires_managed_recovery")
@@ -640,13 +717,14 @@ def main():
         require(not a.unit_attributes or a.unit_details, "unit_attributes_require_details")
         require(not a.cached_stats or a.unit_attributes, "cached_stats_require_attributes")
         require(not a.counters or bool(a.memsrv), "counters_require_native_transport")
+        require(not a.stones or (bool(a.memsrv) and a.lifecycle), "stones_require_native_lifecycle")
         def binding_provider():
             return None if a.discover_binding else load_binding(a.binding, a.sha256)
         def reader_factory(transport, binding):
             return Reader(transport, binding, stage_index=stage_index,
                           units=a.units, unit_tiles=a.unit_tiles, unit_details=a.unit_details,
                           unit_attributes=a.unit_attributes, cached_stats=a.cached_stats,
-                          counters=a.counters, lifecycle=a.lifecycle)
+                          counters=a.counters, lifecycle=a.lifecycle, stones=a.stones)
         if a.managed:
             from tools.game_update.en_connection import ConnectionSupervisor
             io = ConnectionSupervisor(transport_factory, binding_provider, reader_factory,
@@ -657,12 +735,25 @@ def main():
         else:
             io = transport_factory()
             reader = reader_factory(io, binding_provider())
+        adapter = None
+        if a.contract_v2:
+            from tools.game_update.observation_stream import ManagedObservationAdapter
+            identity = {"kind":"runtime", "producer":"en-reader",
+                        "producer_version":"1", "build_id":VERSION + ":" + PROFILE_DIGEST,
+                        "account_scope":a.account_scope,
+                        "session_id":"pending:" + io.session,
+                        "clock_id":"host-monotonic:" + uuid.uuid4().hex}
+            adapter = ManagedObservationAdapter(
+                identity=identity, connection_session_id=io.session,
+                expected_source="en37.7.41-readonly-experimental",
+                expected_profile=PROFILE_DIGEST)
         for i in range(a.samples):
             start = time.monotonic()
             row = reader.sample()
             if not a.managed:
                 row["transport"] = io.transport
-            print(json.dumps(row, allow_nan=False, separators=(",", ":")), flush=True)
+            output = adapter.accept(row) if adapter is not None else row
+            print(json.dumps(output, allow_nan=False, separators=(",", ":")), flush=True)
             if (row.get("reason") == "native_lease_expiring"
                     or (a.managed and reader.last_reason == "native_lease_expiring"
                         and reader.pending_cleanup is None)):
@@ -675,16 +766,22 @@ def main():
     except (Unavailable, OSError, ValueError, UnicodeError, struct.error,
             subprocess.SubprocessError, IndexError, KeyError, TypeError) as exc:
         reason = str(exc) if isinstance(exc, Unavailable) else "startup_validation_failed"
-        print(json.dumps({"version": 1, "source": "en37.7.41-readonly-experimental",
-                          "status": "unavailable", "reason": reason, "battle_id": None,
-                          "stage": {}, "collections": {}}), flush=True)
+        if a.contract_v2:
+            print("observation_unavailable: " + reason, file=sys.stderr, flush=True)
+        else:
+            print(json.dumps({"version": 1, "source": "en37.7.41-readonly-experimental",
+                              "status": "unavailable", "reason": reason, "battle_id": None,
+                              "stage": {}, "collections": {}}), flush=True)
         status = 2
     finally:
         if io is not None:
             try:
                 io.close()
             except (Unavailable, OSError, subprocess.SubprocessError) as exc:
-                print(json.dumps({"status": "cleanup_failed", "reason": str(exc)}), flush=True)
+                if a.contract_v2:
+                    print("cleanup_failed: " + str(exc), file=sys.stderr, flush=True)
+                else:
+                    print(json.dumps({"status": "cleanup_failed", "reason": str(exc)}), flush=True)
                 status = 3
     return status
 

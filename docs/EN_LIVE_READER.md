@@ -646,3 +646,35 @@ suspension or blocked OS calls. Synthetic regressions verify the cutoff,
 late reply rejection, no post-expiry publication, no automatic replacement,
 and retained cleanup ownership. Actual live expiry/cleanup and multi-battle
 endurance have not been retested; no persistent integration is enabled.
+
+### P0 Stone registry, v2 adapter and bounded reliability follow-up
+
+Optional Stone collection uses the exact pinned EN plain-field offsets from
+the local metadata/ARM64 ELF. Generic container layouts remain candidates;
+the regular collector is limited to the previously checked S3 registry.
+The structural confirmation and core clock are bracketed in one bounded
+request. Records require dictionary key/position agreement, valid boolean
+flags, unique membership and map bounds. No trigger/lifetime or visibility
+semantics are inferred. Missing environments and changed/malformed data are
+unavailable, not empty. Unit and counter frames remain independently timed.
+
+A 20-row active run yielded 18 accepted Stone domains and two binding-change
+rejections, exit0. A 282-row combined run (75.7s) stopped at the host lease
+with expected exit2, zero cleanup-error rows or residual helper directory /
+forward. It covered a battle exit, not sustained multiple battles. Of 63
+active rows, 59 unit and 63 counter domains succeeded; Stone succeeded for
+24, then 39 were unmapped_read after a new Stone placement. Median full
+active sample313ms; not a controlled throughput benchmark. New bounded
+region-refresh mitigation rechecks the exact process identity before and
+after refreshing readable ranges, only between samples after a rejected
+named read, at most three times per connection with a two-second cooldown.
+The original discovery scan mappings are unchanged. Invalid requests remain
+rejected. Synthetic coverage passes; live allocation retest pending.
+
+The optional v2 managed output requires an explicit account scope and
+lifecycle, with candidates only. It never authenticates the account itself.
+The existing v1 output remains default. See EN_OBSERVATION_V2.md. No MAA
+change, game input, privilege change, persistent helper or deployment.
+Unexpected same-boot termination proof, multi-battle endurance and actual
+Stone allocation retest remain pending; publisher compatibility/account risk
+has not been cleared.

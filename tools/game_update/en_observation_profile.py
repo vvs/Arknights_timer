@@ -69,6 +69,14 @@ def load_profile(path=PROFILE_PATH):
         "result":{"0":"not_yet","1":"win","2":"lose"},
     }:
         raise ValueError("unsupported lifecycle profile")
+    if data["stone_candidate_fields"] != {
+        "controller_map":40,"map_tiles":48,"tiles_header":16,
+        "array_length":24,"array_items":32,"controller_environment":112,
+        "environment_registry":16,"environment_id":72,"environment_managers":32,
+        "manager_maps":136,"list_items":16,"dictionary_entries":24,
+        "map_stone_type":16,"map_dictionary":24,"info_triggered":16,
+    } or data["stone_layout_evidence"] != "extracted_EN_fields_upstream_generic_container_candidate":
+        raise ValueError("unsupported Stone profile")
     return data, hashlib.sha256(raw).hexdigest()
 
 

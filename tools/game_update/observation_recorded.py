@@ -1,4 +1,4 @@
-"""Offline normalization of pinned, previously recorded EN observer rows.
+"""Pure EN observer row conversion and pinned offline replay.
 
 No collector, device, memory interface, transport or MAA integration.
 Candidate values are not promoted to current merely because they were recorded.
@@ -9,6 +9,7 @@ import json
 
 from tools.game_update.observation_contract import identifier, integer, require
 from tools.game_update.observation_replay import unique_object, reject_constant
+from tools.game_update.observation_stones import normalize_stones
 from tools.game_update.observation_v2 import (
     ObservationCursor, validate_identity, validate_snapshot,
 )
@@ -35,7 +36,11 @@ def _unknown(reason):
     return {"state": "unavailable", "reason": reason}
 
 
-def _normalize(row, identity, expected_source, expected_profile):
+def normalize_reader_row(row, identity, expected_source, expected_profile):
+    """Pure row conversion; caller must independently pin identity and source.
+
+    No acquisition or authorization is implied. Only candidates are exported.
+    """
     require(isinstance(row, dict) and type(row.get("version")) is int
             and row["version"] == 1, "unsupported recording version")
     require(row.get("source") == expected_source
@@ -137,9 +142,19 @@ def _normalize(row, identity, expected_source, expected_profile):
                     "manager membership is not verified battlefield completeness", fr),
                 "entities": members,
             }
-    # Ordinary unit membership is insufficient for generated Stones.
-    # A separate undated map probe must never be merged into this row.
-    result["collections"]["stones"] = {"membership": _unknown("no aligned Stone map in recording")}
+    # Only an explicitly aligned, separately supplied location domain qualifies.
+    dims = None
+    if all(k in stage and stage[k].get("frame") == frame for k in ("rows", "cols")):
+        dims = (stage["rows"]["value"], stage["cols"]["value"])
+    result["collections"]["stones"] = normalize_stones(
+        row.get("stone_observation"), reader_session_id=row["reader_session_id"],
+        battle_id=row["battle_id"], frame=frame, capture_start_ms=start,
+        captured_ms=end, stage_dimensions=dims)
+    if result["collections"]["stones"]["membership"]["state"] == "candidate":
+        stone = row["stone_observation"]
+        for name in ("rows", "cols"):
+            stage[name] = _candidate(stone["dimensions"][name], stone["sampled_ms"],
+                                     "aligned Stone map dimension", frame)
     validate_snapshot(result)
     return result
 
@@ -175,7 +190,7 @@ def normalize_recording(raw, *, expected_sha256, identity, expected_source,
     cursor = ObservationCursor(identity)
     normalized = []
     for row in rows:
-        snapshot = _normalize(row, identity, expected_source, expected_profile)
+        snapshot = normalize_reader_row(row, identity, expected_source, expected_profile)
         cursor.accept(snapshot)
         normalized.append(snapshot)
     return normalized

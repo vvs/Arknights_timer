@@ -207,6 +207,10 @@ class ObservationCursor:
         self._last_sequence, self._last_capture = seq, end
         self._snapshot = deepcopy(snapshot)
 
+    def invalidate(self):
+        """Revoke exposed data without resetting identity or ordering guards."""
+        self._snapshot = None
+
     def inspect(self):
         """Diagnostic envelope; not a freshness-filtered decision input."""
         return deepcopy(self._snapshot)

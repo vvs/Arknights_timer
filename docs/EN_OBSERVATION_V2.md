@@ -19,7 +19,7 @@ clock_id. Values are nonempty strings. Do not infer the account from the
 device, unit list or previous account. Use a distinct offline replay scope for
 unassigned historical evidence. This tuple identifies the asserted source;
 it is not a signature, account authentication or publisher authorization.
-Runtime and screen are representable source kinds, not enabled adapters.
+Runtime output is an explicit opt-in via the managed EN reader adapter; screen remains a representable but unimplemented source kind.
 
 Sequence strictly increases within one reader session. Capture end must not
 regress. Times are integer milliseconds in the explicitly named observation
@@ -136,9 +136,8 @@ normalizer deliberately maps recorded stage, counter and unit measurements
 to candidates, not current values. Unit-manager completeness is reduced to
 partial battlefield coverage; identity-less members are omitted. Raw pointer,
 engine class details, protected payloads and previous-frame unmapped
-positions are not exported. A missing aligned Stone map stays unavailable.
-Unavailable/transition/outside rows carry no battlefield data. No live reader
-or deployment path calls this module.
+positions are not exported. A missing or invalid aligned Stone domain stays unavailable. An optional S3 registry input now supplies candidate positions, origins and trigger flags; even a complete registry is only partial battlefield evidence.
+Unavailable/transition/outside rows carry no battlefield data. The optional managed reader output path now calls the same pure row converter; there is still no MAA decision integration.
 
 Reproducible tests (repository root):
 
@@ -155,3 +154,34 @@ need their respective validation. Before any persistent integration, resolve
 the cleanup/endurance issue, verify publisher compatibility/account risk and
 review the observe-only adapter and independent comparison. No gameplay
 decision changes or auto-deployment.
+
+## P0 managed stream and aligned Stone domain
+
+The existing reader can emit v2 envelopes as an explicit opt-in
+(`--contract-v2`, managed lifecycle, explicit account scope). The adapter
+pins its supervisor identity, source and profile; it withholds unknown reader
+epochs until an observed row verifies the profile. A new verified reader
+epoch requires a disconnect boundary and increased connection attempt.
+Sequence/clock regressions, reused epochs and malformed rows revoke output.
+Startup or cleanup errors go to stderr, not mixed-version stdout; consumers
+must invalidate their projection on EOF/error. Account scope is a caller
+assertion, not account authentication. All existing experimental measurements
+remain candidates, not current decision evidence.
+
+The optional S3 Stone domain carries the same reader and battle identity,
+a bounded capture interval and the exact aligned core frame. Tile coordinates
+are validated against map bounds; manual/generated origin and trigger state
+are separate from stock and ordinary unit membership. A malformed, missing,
+stale or differently framed domain becomes unavailable without substituting
+old records. Complete registry membership is not verified battlefield
+completeness. The previously accepted standalone report is still not joined
+to another sample.
+
+Live raw output was replayed through the adapter: 20/20 active rows (18 Stone
+candidate domains) and 282 combined lease rows (63 active, 218 outside,
+one unavailable terminal lease row). 24 of 63 active combined samples had
+Stone candidates; 39 were withheld after an unmapped read beginning at a new
+Stone placement. No candidate leaked into decision-ready projection. Direct
+v2 CLI formatting and failure handling were tested with a synthetic
+supervisor, not a separately authenticated live account. No MAA consumer
+or persistent deployment is enabled.
