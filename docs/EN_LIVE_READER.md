@@ -522,3 +522,12 @@ battlefield data during disconnect. Actual game-process restart and emulator
 restart recovery still require user-controlled live tests. The known
 metadata path and allocator layout are intentionally version/environment
 specific; do not broaden them automatically on failure.
+
+Post-reboot permission check: a real MuMu reboot changed both boot ID and
+game PID while keeping the configured ADB endpoint. The shell returned UID
+2000, and Android denied process-map access. Check the existing UID 0
+prerequisite before reading maps, report existing_root_unavailable as a
+terminal connection error, and do not request root or restart ADB.
+A managed CLI run that ends disconnected also exits nonzero. Actual
+post-reboot successful discovery is pending restoration of the previously
+authorized emulator environment by its owner.

@@ -153,3 +153,16 @@ class NativeDiscoveryTests(unittest.TestCase):
         io.text=lambda *args,**kwargs:"process_unavailable"
         with self.assertRaisesRegex(Unavailable,"process_unavailable"):
             io.identity()
+
+    def test_existing_permission_checked_before_map_access(self):
+        io = MemsrvReadOnly("fake","fixture","fake","0"*64)
+        calls=[]
+        def text(*args,**kwargs):
+            calls.append(args)
+            return "2000"
+        io.text=text
+        with self.assertRaisesRegex(Unavailable,"existing_root_unavailable"):
+            io.bind({"pid":42,"start_ticks":7,"boot_id":"fixture"})
+        self.assertEqual(calls,[("shell","id -u")])
+        self.assertIsNone(io.directory)
+        self.assertIsNone(io.sock)

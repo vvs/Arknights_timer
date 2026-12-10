@@ -175,3 +175,12 @@ class SupervisorTests(unittest.TestCase):
         self.now=5
         self.assert_unavailable(self.s.sample())
         self.assertEqual(len(self.transports),1)
+
+    def test_missing_existing_permission_is_terminal(self):
+        self.s.readiness_wait=45
+        self.failure="existing_root_unavailable"
+        self.assertEqual(self.s.sample()["reason"],"existing_root_unavailable")
+        self.now=5
+        self.assertEqual(self.s.sample()["connection_state"],"blocked")
+        self.assertEqual(len(self.transports),1)
+        self.assertEqual(self.transports[0].closed,1)

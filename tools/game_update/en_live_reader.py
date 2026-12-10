@@ -156,6 +156,10 @@ class MemsrvReadOnly(AdbReadOnly):
         self.sock = None
 
     def bind(self, expected):
+        # Check the existing permission prerequisite before accessing maps.
+        # A reboot may leave ADB in unprivileged shell mode.
+        require(self.text("shell", "id -u").strip() == "0",
+                "existing_root_unavailable")
         super().bind(expected)
         raw = self.binary.read_bytes()
         require(hashlib.sha256(raw).hexdigest() == self.digest,
@@ -163,8 +167,6 @@ class MemsrvReadOnly(AdbReadOnly):
         require(raw[:6] == b"\x7fELF\x02\x01" and len(raw) >= 20
                 and int.from_bytes(raw[18:20], "little") in (62, 183),
                 "helper_abi_mismatch")
-        require(self.text("shell", "id -u").strip() == "0",
-                "existing_root_unavailable")
         d = self.text("shell", "mktemp -d /data/local/tmp/ak-observe-XXXXXXXX").strip()
         require(re.fullmatch(r"/data/local/tmp/ak-observe-[A-Za-z0-9]{8}", d),
                 "invalid_temporary_directory")
@@ -599,7 +601,7 @@ def main():
             print(json.dumps(row, allow_nan=False, separators=(",", ":")), flush=True)
             if i+1 < a.samples:
                 time.sleep(max(0, 1/a.hz - (time.monotonic()-start)))
-        if a.managed and reader.terminal:
+        if a.managed and (reader.terminal or reader.reader is None):
             status = 2
     except (Unavailable, OSError, ValueError, UnicodeError, struct.error,
             subprocess.SubprocessError, IndexError, KeyError, TypeError) as exc:
