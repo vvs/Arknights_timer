@@ -1,0 +1,707 @@
+{
+  "version": 1,
+  "identity": {
+    "source": "synthetic",
+    "producer": "offline-sequence-fixture",
+    "producer_version": "1",
+    "dataset_id": "battle-sequence-v1",
+    "clock_id": "fixture-source-ms"
+  },
+  "events": [
+    {
+      "kind": "start",
+      "at_ms": 1000,
+      "battle_id": "battle-A"
+    },
+    {
+      "kind": "query",
+      "at_ms": 1000,
+      "max_age_ms": 100
+    },
+    {
+      "kind": "snapshot",
+      "at_ms": 1130,
+      "snapshot": {
+        "version": 1,
+        "source": "synthetic",
+        "battle_id": "battle-A",
+        "sequence": 1,
+        "captured_ms": 100,
+        "coordinates": "bottom-left-row-col",
+        "stage": {
+          "stage_id": {
+            "state": "current",
+            "value": "synthetic-stage",
+            "sampled_ms": 100
+          },
+          "dp": {
+            "state": "current",
+            "value": 0,
+            "sampled_ms": 100
+          },
+          "slots": {
+            "state": "current",
+            "value": 2,
+            "sampled_ms": 100
+          },
+          "game_time_s": {
+            "state": "current",
+            "value": 0,
+            "sampled_ms": 100
+          },
+          "paused": {
+            "state": "current",
+            "value": false,
+            "sampled_ms": 100
+          },
+          "lives": {
+            "state": "current",
+            "value": 3,
+            "sampled_ms": 100
+          }
+        },
+        "collections": {
+          "enemies": {
+            "membership": {
+              "state": "current",
+              "value": "complete",
+              "sampled_ms": 100
+            },
+            "entities": []
+          },
+          "allies": {
+            "membership": {
+              "state": "current",
+              "value": "complete",
+              "sampled_ms": 100
+            },
+            "entities": []
+          }
+        }
+      }
+    },
+    {
+      "kind": "query",
+      "at_ms": 1130,
+      "max_age_ms": 100
+    },
+    {
+      "kind": "snapshot",
+      "at_ms": 1230,
+      "snapshot": {
+        "version": 1,
+        "source": "synthetic",
+        "battle_id": "battle-A",
+        "sequence": 2,
+        "captured_ms": 200,
+        "coordinates": "bottom-left-row-col",
+        "stage": {
+          "stage_id": {
+            "state": "current",
+            "value": "synthetic-stage",
+            "sampled_ms": 200
+          },
+          "dp": {
+            "state": "current",
+            "value": 20,
+            "sampled_ms": 200
+          },
+          "slots": {
+            "state": "current",
+            "value": 0,
+            "sampled_ms": 200
+          },
+          "game_time_s": {
+            "state": "current",
+            "value": 0.1,
+            "sampled_ms": 200
+          },
+          "paused": {
+            "state": "current",
+            "value": false,
+            "sampled_ms": 200
+          }
+        },
+        "collections": {
+          "enemies": {
+            "membership": {
+              "state": "current",
+              "value": "complete",
+              "sampled_ms": 200
+            },
+            "entities": [
+              {
+                "instance_id": "e1",
+                "fields": {
+                  "type_id": {
+                    "state": "current",
+                    "value": "synthetic-enemy",
+                    "sampled_ms": 200
+                  },
+                  "position": {
+                    "state": "current",
+                    "value": {
+                      "row": 2,
+                      "col": 4.5
+                    },
+                    "sampled_ms": 200
+                  },
+                  "hp": {
+                    "state": "current",
+                    "value": 100,
+                    "sampled_ms": 200
+                  },
+                  "lifecycle": {
+                    "state": "current",
+                    "value": "active",
+                    "sampled_ms": 200
+                  }
+                }
+              }
+            ]
+          },
+          "allies": {
+            "membership": {
+              "state": "current",
+              "value": "complete",
+              "sampled_ms": 200
+            },
+            "entities": [
+              {
+                "instance_id": "a1",
+                "fields": {
+                  "type_id": {
+                    "state": "current",
+                    "value": "reserve-melee",
+                    "sampled_ms": 200
+                  },
+                  "tile": {
+                    "state": "current",
+                    "value": {
+                      "row": 2,
+                      "col": 1
+                    },
+                    "sampled_ms": 200
+                  },
+                  "hp": {
+                    "state": "current",
+                    "value": 100,
+                    "sampled_ms": 200
+                  }
+                }
+              },
+              {
+                "instance_id": "a2",
+                "fields": {
+                  "type_id": {
+                    "state": "current",
+                    "value": "reserve-melee",
+                    "sampled_ms": 200
+                  },
+                  "tile": {
+                    "state": "current",
+                    "value": {
+                      "row": 2,
+                      "col": 2
+                    },
+                    "sampled_ms": 200
+                  },
+                  "hp": {
+                    "state": "current",
+                    "value": 90,
+                    "sampled_ms": 200
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "kind": "query",
+      "at_ms": 1230,
+      "max_age_ms": 100
+    },
+    {
+      "kind": "snapshot",
+      "at_ms": 1330,
+      "snapshot": {
+        "version": 1,
+        "source": "synthetic",
+        "battle_id": "battle-A",
+        "sequence": 3,
+        "captured_ms": 300,
+        "coordinates": "bottom-left-row-col",
+        "stage": {
+          "stage_id": {
+            "state": "current",
+            "value": "synthetic-stage",
+            "sampled_ms": 300
+          },
+          "dp": {
+            "state": "current",
+            "value": 20,
+            "sampled_ms": 300
+          },
+          "slots": {
+            "state": "current",
+            "value": 0,
+            "sampled_ms": 300
+          },
+          "game_time_s": {
+            "state": "current",
+            "value": 0.1,
+            "sampled_ms": 300
+          },
+          "paused": {
+            "state": "current",
+            "value": true,
+            "sampled_ms": 300
+          },
+          "stone_stock": {
+            "state": "unavailable",
+            "reason": "not observed"
+          }
+        },
+        "collections": {
+          "enemies": {
+            "membership": {
+              "state": "current",
+              "value": "partial",
+              "sampled_ms": 300
+            },
+            "entities": []
+          },
+          "allies": {
+            "membership": {
+              "state": "current",
+              "value": "complete",
+              "sampled_ms": 300
+            },
+            "entities": [
+              {
+                "instance_id": "a1",
+                "fields": {
+                  "type_id": {
+                    "state": "current",
+                    "value": "reserve-melee",
+                    "sampled_ms": 300
+                  },
+                  "tile": {
+                    "state": "current",
+                    "value": {
+                      "row": 2,
+                      "col": 1
+                    },
+                    "sampled_ms": 300
+                  },
+                  "hp": {
+                    "state": "current",
+                    "value": 100,
+                    "sampled_ms": 200
+                  }
+                }
+              },
+              {
+                "instance_id": "a2",
+                "fields": {
+                  "type_id": {
+                    "state": "current",
+                    "value": "reserve-melee",
+                    "sampled_ms": 300
+                  },
+                  "tile": {
+                    "state": "current",
+                    "value": {
+                      "row": 2,
+                      "col": 2
+                    },
+                    "sampled_ms": 300
+                  },
+                  "hp": {
+                    "state": "current",
+                    "value": 0,
+                    "sampled_ms": 300
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "kind": "query",
+      "at_ms": 1330,
+      "max_age_ms": 100
+    },
+    {
+      "kind": "query",
+      "at_ms": 1500,
+      "max_age_ms": 100
+    },
+    {
+      "kind": "snapshot",
+      "at_ms": 1630,
+      "snapshot": {
+        "version": 1,
+        "source": "synthetic",
+        "battle_id": "battle-A",
+        "sequence": 4,
+        "captured_ms": 600,
+        "coordinates": "bottom-left-row-col",
+        "stage": {
+          "stage_id": {
+            "state": "current",
+            "value": "synthetic-stage",
+            "sampled_ms": 600
+          },
+          "dp": {
+            "state": "current",
+            "value": 23,
+            "sampled_ms": 600
+          },
+          "slots": {
+            "state": "current",
+            "value": 1,
+            "sampled_ms": 600
+          },
+          "game_time_s": {
+            "state": "current",
+            "value": 0.5,
+            "sampled_ms": 600
+          },
+          "paused": {
+            "state": "current",
+            "value": false,
+            "sampled_ms": 600
+          }
+        },
+        "collections": {
+          "enemies": {
+            "membership": {
+              "state": "current",
+              "value": "complete",
+              "sampled_ms": 600
+            },
+            "entities": [
+              {
+                "instance_id": "e1",
+                "fields": {
+                  "type_id": {
+                    "state": "current",
+                    "value": "synthetic-enemy",
+                    "sampled_ms": 600
+                  },
+                  "position": {
+                    "state": "current",
+                    "value": {
+                      "row": 2,
+                      "col": 3.8
+                    },
+                    "sampled_ms": 600
+                  },
+                  "hp": {
+                    "state": "current",
+                    "value": 50,
+                    "sampled_ms": 600
+                  },
+                  "lifecycle": {
+                    "state": "current",
+                    "value": "active",
+                    "sampled_ms": 600
+                  }
+                }
+              }
+            ]
+          },
+          "allies": {
+            "membership": {
+              "state": "current",
+              "value": "complete",
+              "sampled_ms": 600
+            },
+            "entities": [
+              {
+                "instance_id": "a1",
+                "fields": {
+                  "type_id": {
+                    "state": "current",
+                    "value": "reserve-melee",
+                    "sampled_ms": 600
+                  },
+                  "tile": {
+                    "state": "current",
+                    "value": {
+                      "row": 2,
+                      "col": 1
+                    },
+                    "sampled_ms": 600
+                  },
+                  "hp": {
+                    "state": "current",
+                    "value": 80,
+                    "sampled_ms": 600
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "kind": "query",
+      "at_ms": 1630,
+      "max_age_ms": 100
+    },
+    {
+      "kind": "snapshot",
+      "at_ms": 1730,
+      "snapshot": {
+        "version": 1,
+        "source": "synthetic",
+        "battle_id": "battle-A",
+        "sequence": 5,
+        "captured_ms": 700,
+        "coordinates": "bottom-left-row-col",
+        "stage": {
+          "stage_id": {
+            "state": "current",
+            "value": "synthetic-stage",
+            "sampled_ms": 700
+          },
+          "dp": {
+            "state": "current",
+            "value": 25,
+            "sampled_ms": 700
+          },
+          "slots": {
+            "state": "current",
+            "value": 1,
+            "sampled_ms": 700
+          },
+          "game_time_s": {
+            "state": "current",
+            "value": 0.6,
+            "sampled_ms": 700
+          },
+          "paused": {
+            "state": "current",
+            "value": false,
+            "sampled_ms": 700
+          }
+        },
+        "collections": {
+          "enemies": {
+            "membership": {
+              "state": "unavailable",
+              "reason": "capture failed"
+            }
+          },
+          "allies": {
+            "membership": {
+              "state": "current",
+              "value": "complete",
+              "sampled_ms": 700
+            },
+            "entities": [
+              {
+                "instance_id": "a1",
+                "fields": {
+                  "type_id": {
+                    "state": "current",
+                    "value": "reserve-melee",
+                    "sampled_ms": 700
+                  },
+                  "tile": {
+                    "state": "current",
+                    "value": {
+                      "row": 2,
+                      "col": 1
+                    },
+                    "sampled_ms": 700
+                  },
+                  "hp": {
+                    "state": "current",
+                    "value": 75,
+                    "sampled_ms": 700
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "kind": "query",
+      "at_ms": 1730,
+      "max_age_ms": 100
+    },
+    {
+      "kind": "snapshot",
+      "at_ms": 1830,
+      "snapshot": {
+        "version": 1,
+        "source": "synthetic",
+        "battle_id": "battle-A",
+        "sequence": 6,
+        "captured_ms": 800,
+        "coordinates": "bottom-left-row-col",
+        "stage": {
+          "stage_id": {
+            "state": "current",
+            "value": "synthetic-stage",
+            "sampled_ms": 800
+          },
+          "dp": {
+            "state": "current",
+            "value": 25,
+            "sampled_ms": 800
+          },
+          "slots": {
+            "state": "current",
+            "value": 1,
+            "sampled_ms": 800
+          },
+          "game_time_s": {
+            "state": "current",
+            "value": 0.7,
+            "sampled_ms": 800
+          },
+          "paused": {
+            "state": "current",
+            "value": false,
+            "sampled_ms": 800
+          },
+          "defeated": {
+            "state": "current",
+            "value": 1,
+            "sampled_ms": 800
+          }
+        },
+        "collections": {
+          "enemies": {
+            "membership": {
+              "state": "current",
+              "value": "complete",
+              "sampled_ms": 800
+            },
+            "entities": []
+          },
+          "allies": {
+            "membership": {
+              "state": "current",
+              "value": "complete",
+              "sampled_ms": 800
+            },
+            "entities": [
+              {
+                "instance_id": "a1",
+                "fields": {
+                  "type_id": {
+                    "state": "current",
+                    "value": "reserve-melee",
+                    "sampled_ms": 800
+                  },
+                  "tile": {
+                    "state": "current",
+                    "value": {
+                      "row": 2,
+                      "col": 1
+                    },
+                    "sampled_ms": 800
+                  },
+                  "hp": {
+                    "state": "current",
+                    "value": 75,
+                    "sampled_ms": 800
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "kind": "query",
+      "at_ms": 1830,
+      "max_age_ms": 100
+    },
+    {
+      "kind": "start",
+      "at_ms": 1900,
+      "battle_id": "battle-B"
+    },
+    {
+      "kind": "query",
+      "at_ms": 1900,
+      "max_age_ms": 100
+    },
+    {
+      "kind": "snapshot",
+      "at_ms": 2030,
+      "snapshot": {
+        "version": 1,
+        "source": "synthetic",
+        "battle_id": "battle-B",
+        "sequence": 1,
+        "captured_ms": 1000,
+        "coordinates": "bottom-left-row-col",
+        "stage": {
+          "stage_id": {
+            "state": "current",
+            "value": "synthetic-stage",
+            "sampled_ms": 1000
+          },
+          "dp": {
+            "state": "current",
+            "value": 10,
+            "sampled_ms": 1000
+          },
+          "slots": {
+            "state": "current",
+            "value": 3,
+            "sampled_ms": 1000
+          },
+          "game_time_s": {
+            "state": "current",
+            "value": 0,
+            "sampled_ms": 1000
+          },
+          "paused": {
+            "state": "current",
+            "value": false,
+            "sampled_ms": 1000
+          }
+        },
+        "collections": {
+          "enemies": {
+            "membership": {
+              "state": "current",
+              "value": "complete",
+              "sampled_ms": 1000
+            },
+            "entities": []
+          },
+          "allies": {
+            "membership": {
+              "state": "current",
+              "value": "complete",
+              "sampled_ms": 1000
+            },
+            "entities": []
+          }
+        }
+      }
+    },
+    {
+      "kind": "query",
+      "at_ms": 2030,
+      "max_age_ms": 100
+    }
+  ]
+}
