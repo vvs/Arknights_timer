@@ -45,7 +45,7 @@ class ConnectionSupervisor:
 
     def __init__(self, transport_factory, binding_provider, reader_factory,
                  clock=time.monotonic, timestamp=monotonic_ms, max_attempts=3,
-                 readiness_wait=0):
+                 readiness_wait=0, cleanup_wait=0, cleanup_preflight=None):
         if type(max_attempts) is not int or not 1 <= max_attempts <= 5:
             raise ValueError("invalid_attempt_budget")
         self.transport_factory = transport_factory
@@ -55,6 +55,11 @@ class ConnectionSupervisor:
         self.timestamp = timestamp
         if type(readiness_wait) is not int or not 0 <= readiness_wait <= 45:
             raise ValueError("invalid_readiness_budget")
+        if type(cleanup_wait) is not int or not 0 <= cleanup_wait <= 45:
+            raise ValueError("invalid_cleanup_budget")
+        self.cleanup_wait = cleanup_wait
+        self.cleanup_preflight = cleanup_preflight
+        self.pending_cleanup = None
         self.max_attempts = max_attempts
         self.readiness_wait = readiness_wait
         self.charged_attempts = 0
@@ -93,10 +98,18 @@ class ConnectionSupervisor:
             try:
                 self.io.close()
             except ERRORS:
-                # Do not open another helper if cleanup is unconfirmed.
-                self.terminal = "connection_cleanup_failed"
+                # Retain this exact transport until cleanup is confirmed.
+                if self.cleanup_wait:
+                    now = self.clock()
+                    self.pending_cleanup = (reason, startup, now + self.cleanup_wait)
+                    self.retry_at = now + 2
+                else:
+                    self.terminal = "connection_cleanup_failed"
                 return
             self.io = None
+        self._finish_disconnect(reason, startup)
+
+    def _finish_disconnect(self, reason, startup):
         if reason in TERMINAL:
             self.terminal = reason
         elif startup and self.readiness_wait and reason in READINESS_FAILURE:
@@ -117,10 +130,38 @@ class ConnectionSupervisor:
         else:
             self.retry_at = self.clock() + min(4, 2 ** (self.charged_attempts - 1))
 
+    def _retry_cleanup(self):
+        reason, startup, deadline = self.pending_cleanup
+        now = self.clock()
+        if now >= deadline:
+            self.terminal = "connection_cleanup_failed"
+            self.pending_cleanup = None
+            return
+        if now < self.retry_at:
+            return
+        try:
+            if self.cleanup_preflight is not None:
+                self.cleanup_preflight()
+            self.io.close()
+        except ERRORS:
+            self.retry_at = min(deadline, self.clock() + 2)
+            return
+        self.io = None
+        self.pending_cleanup = None
+        self._finish_disconnect(reason, startup)
+
+    def _unavailable(self, reason):
+        if self.pending_cleanup is not None:
+            reason = "connection_cleanup_pending"
+        return self._decorate(self._row(self.terminal or reason))
+
     def sample(self):
         self.sequence += 1
         if self.terminal:
             return self._decorate(self._row(self.terminal))
+        if self.pending_cleanup is not None:
+            self._retry_cleanup()
+            return self._unavailable("connection_retry_backoff")
         if self.reader is None:
             if self.clock() < self.retry_at:
                 return self._decorate(self._row("connection_retry_backoff"))
@@ -138,7 +179,7 @@ class ConnectionSupervisor:
             except ERRORS as exc:
                 reason = str(exc) if isinstance(exc, Unavailable) else "connection_startup_failed"
                 self._disconnect(reason, startup=True)
-                return self._decorate(self._row(self.terminal or reason))
+                return self._unavailable(reason)
         try:
             row = self.reader.sample()
             reason = row.get("reason")
@@ -147,12 +188,12 @@ class ConnectionSupervisor:
             if reason in CONNECTION_FAILURE or channel_lost:
                 reason = reason if reason in CONNECTION_FAILURE else "native_channel_closed"
                 self._disconnect(reason)
-                return self._decorate(self._row(self.terminal or reason))
+                return self._unavailable(reason)
             return self._decorate(row)
         except ERRORS as exc:
             reason = str(exc) if isinstance(exc, Unavailable) else "connection_sampling_failed"
             self._disconnect(reason)
-            return self._decorate(self._row(self.terminal or reason))
+            return self._unavailable(reason)
 
     def close(self):
         self.reader = None

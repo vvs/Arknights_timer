@@ -184,3 +184,49 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(self.s.sample()["connection_state"],"blocked")
         self.assertEqual(len(self.transports),1)
         self.assertEqual(self.transports[0].closed,1)
+
+    def test_deferred_cleanup_waits_without_opening_new_transport(self):
+        self.s.cleanup_wait=45
+        self.s.sample()
+        self.transports[0].fail_cleanup=True
+        self.readers[0].reason="adb_failed"
+        row=self.s.sample()
+        self.assertEqual(row["reason"],"connection_cleanup_pending")
+        self.assert_unavailable(row)
+        self.now=2
+        self.assertEqual(self.s.sample()["reason"],"connection_cleanup_pending")
+        self.assertEqual(len(self.transports),1)
+        self.transports[0].fail_cleanup=False
+        self.now=4
+        self.assert_unavailable(self.s.sample())
+        self.assertEqual(len(self.transports),1)
+        self.now=5
+        self.binding=2
+        self.assertEqual(self.s.sample()["status"],"observed")
+        self.assertEqual(len(self.transports),2)
+
+    def test_deferred_cleanup_timeout_blocks_new_transport(self):
+        self.s.cleanup_wait=10
+        self.s.sample()
+        self.transports[0].fail_cleanup=True
+        self.readers[0].reason="adb_failed"
+        self.assertEqual(self.s.sample()["reason"],"connection_cleanup_pending")
+        self.now=10
+        self.assertEqual(self.s.sample()["reason"],"connection_cleanup_failed")
+        self.assertEqual(len(self.transports),1)
+
+    def test_deferred_cleanup_preflight_failure_preserves_ownership(self):
+        self.s.cleanup_wait=45
+        self.s.sample()
+        original=self.transports[0]
+        original.fail_cleanup=True
+        self.readers[0].reason="adb_failed"
+        self.s.sample()
+        def missing():
+            raise Unavailable("adb_transport_unavailable")
+        self.s.cleanup_preflight=missing
+        self.now=2
+        self.assertEqual(self.s.sample()["reason"],"connection_cleanup_pending")
+        self.assertIs(self.s.io,original)
+        self.assertEqual(original.closed,1)
+        self.assertEqual(len(self.transports),1)

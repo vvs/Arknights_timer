@@ -154,6 +154,8 @@ class MemsrvReadOnly(AdbReadOnly):
         self.port = None
         self.child = None
         self.sock = None
+        self.owner_boot = None
+        self.remote_exit_pending = False
 
     def bind(self, expected):
         # Check the existing permission prerequisite before accessing maps.
@@ -171,6 +173,7 @@ class MemsrvReadOnly(AdbReadOnly):
         require(re.fullmatch(r"/data/local/tmp/ak-observe-[A-Za-z0-9]{8}", d),
                 "invalid_temporary_directory")
         self.directory = d
+        self.owner_boot = expected["boot_id"]
         remote, path = d + "/memsrv", d + "/channel"
         self.run("push", str(self.binary), remote, timeout=30)
         require(self.text("shell", "sha256sum " + remote).split()[0] == self.digest,
@@ -183,6 +186,7 @@ class MemsrvReadOnly(AdbReadOnly):
         self.child = subprocess.Popen(self.command + ["shell", "-T", command],
                                       stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.remote_exit_pending = True
         for _ in range(40):
             require(self.child.poll() is None, "native_helper_exited")
             if self.text("shell", "test -S " + path + " && echo ready || echo pending").strip() == "ready":
@@ -273,23 +277,45 @@ class MemsrvReadOnly(AdbReadOnly):
                 self.sock = None
         if self.port is not None:
             try:
-                self.run("forward", "--remove", "tcp:" + self.port)
+                # ADB may already have removed the forward at device loss.
+                # Never remove a reused port belonging to another session.
+                expected = [self.command[2], "tcp:" + self.port,
+                            "localfilesystem:" + self.directory + "/channel"]
+                listing = self.text("forward", "--list").splitlines()
+                if any(line.split() == expected for line in listing):
+                    self.run("forward", "--remove", "tcp:" + self.port)
                 self.port = None
             except (Unavailable, OSError, subprocess.SubprocessError):
                 errors.append("forward_cleanup_failed")
         if self.child is not None:
             try:
-                self.child.wait(timeout=3)
+                if self.child.wait(timeout=3) == 0:
+                    self.remote_exit_pending = False
             except subprocess.TimeoutExpired:
                 self.child.kill()
                 self.child.wait(timeout=3)
-                errors.append("remote_exit_unconfirmed")
             self.child = None
-        if self.directory is not None:
+        if self.remote_exit_pending:
             try:
-                self.run("shell", "rm", "-f", self.directory + "/memsrv",
-                         self.directory + "/channel")
-                self.run("shell", "rmdir", self.directory)
+                boot = self.text("shell", "cat", "/proc/sys/kernel/random/boot_id").strip()
+                if (self.owner_boot and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", boot)
+                        and boot != self.owner_boot):
+                    # An actual reboot proves the old device process is gone.
+                    self.remote_exit_pending = False
+            except (Unavailable, OSError, subprocess.SubprocessError):
+                pass
+            if self.remote_exit_pending:
+                errors.append("remote_exit_unconfirmed")
+        if self.directory is not None and not self.remote_exit_pending and self.port is None:
+            try:
+                # Only this instance's exact directory; tolerate already absent files.
+                path = self.directory
+                state = self.text("shell", "if [ ! -e " + path +
+                                  " ]; then echo absent; else echo present; fi").strip()
+                require(state in ("present", "absent"), "cleanup_path_unknown")
+                if state == "present":
+                    self.run("shell", "rm", "-f", path + "/memsrv", path + "/channel")
+                    self.run("shell", "rmdir", path)
                 self.directory = None
             except (Unavailable, OSError, subprocess.SubprocessError):
                 errors.append("temporary_helper_cleanup_failed")
@@ -570,10 +596,12 @@ def main():
         if a.memsrv:
             require(a.samples / a.hz <= 60, "native_session_limit")
         require(not a.recover_adb or a.managed, "adb_recovery_requires_managed")
-        def transport_factory():
+        def recovery_preflight():
             if a.recover_adb:
                 from tools.game_update.en_adb_transport import ensure_transport
                 ensure_transport(a.adb, a.serial)
+        def transport_factory():
+            recovery_preflight()
             if a.memsrv:
                 return MemsrvReadOnly(a.adb, a.serial, a.memsrv, a.memsrv_sha256)
             return AdbReadOnly(a.adb, a.serial)
@@ -594,7 +622,9 @@ def main():
         if a.managed:
             from tools.game_update.en_connection import ConnectionSupervisor
             io = ConnectionSupervisor(transport_factory, binding_provider, reader_factory,
-                                      readiness_wait=45 if a.discover_binding else 0)
+                                      readiness_wait=45 if a.discover_binding else 0,
+                                      cleanup_wait=45 if a.recover_adb else 0,
+                                      cleanup_preflight=recovery_preflight if a.recover_adb else None)
             reader = io
         else:
             io = transport_factory()

@@ -559,3 +559,34 @@ samples in the new game process, with zero stale-data violations and clean
 shutdown. This validates fresh startup after a reboot, not uninterrupted
 observer survival through a reboot. Active observer recovery when device
 cleanup cannot be confirmed still fails closed.
+
+
+### P6-I3: defer cleanup during actual device disappearance
+
+A user-controlled complete emulator shutdown during observation exposed
+a terminal cleanup failure. The old device-side directory survived reboot,
+although the old helper process and ADB forward were gone. No battlefield
+values were published during the outage. With --recover-adb, the supervisor
+now retains the exact old transport and retries cleanup for up to 45 seconds
+at bounded intervals. No new reader or helper may start until cleanup
+succeeds; exhausted cleanup remains terminal. The targeted transport
+preflight can run before cleanup retries, without changing permissions.
+
+Cleanup checks the exact owned forward mapping, tolerates an already
+removed or reused local port, and preserves directory identity until the
+forward has been resolved. A nonzero/timeout host child exit leaves remote
+exit unconfirmed; a verified changed emulator boot ID proves that the old
+device-side process is gone. An unchanged or unknown boot does not prove
+remote termination. Remove only the two known files in the exact owned
+directory and tolerate an already absent directory. No broad deletion.
+Restoration of the emulator's previously configured root remains external;
+without it, root-owned cleanup can remain blocked. Cleanup and readiness
+limits are checked between operations, not hard real-time deadlines.
+
+The real game-only restart test passed in one observer session before this
+patch. The full emulator shutdown exposed the above failure; the patched
+deferred-cleanup path has synthetic regression coverage, but still requires
+another real shutdown with separately prepared permissions on the new boot.
+The known leftover directory was verified against the pinned helper digest
+and removed after the explicitly configured environment was prepared;
+ordinary fresh startup then passed again with no remaining resources.

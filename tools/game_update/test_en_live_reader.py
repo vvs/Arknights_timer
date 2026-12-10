@@ -404,3 +404,70 @@ class ProfileAndStageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class NativeCleanupTests(unittest.TestCase):
+    def make_transport(self):
+        io = MemsrvReadOnly("fake","fixture","fake","0"*64)
+        io.directory="/data/local/tmp/ak-observe-ABCDEFGH"
+        io.port="1234"
+        io.owner_boot="11111111-1111-1111-1111-111111111111"
+        io.remote_exit_pending=True
+        return io
+
+    def test_reboot_allows_cleanup_without_old_forward(self):
+        io=self.make_transport()
+        calls=[]
+        def text(*args,**kwargs):
+            if args==("forward","--list"):
+                return "other tcp:1234 localfilesystem:/other/channel"
+            if args==("shell","cat","/proc/sys/kernel/random/boot_id"):
+                return "22222222-2222-2222-2222-222222222222"
+            return "present"
+        io.text=text
+        io.run=lambda *args,**kwargs:calls.append(args)
+        io.close()
+        self.assertIsNone(io.port)
+        self.assertIsNone(io.directory)
+        self.assertFalse(io.remote_exit_pending)
+        self.assertEqual(len(calls),2)
+        self.assertTrue(all(c[0]=="shell" for c in calls))
+
+    def test_same_boot_cannot_prove_remote_exit(self):
+        io=self.make_transport()
+        calls=[]
+        io.text=lambda *args,**kwargs: "" if args[0]=="forward" else io.owner_boot
+        io.run=lambda *args,**kwargs:calls.append(args)
+        with self.assertRaisesRegex(Unavailable,"remote_exit_unconfirmed"):
+            io.close()
+        self.assertTrue(io.remote_exit_pending)
+        self.assertIsNotNone(io.directory)
+        self.assertEqual(calls,[])
+
+    def test_already_absent_owned_directory_is_idempotent(self):
+        io=self.make_transport()
+        io.remote_exit_pending=False
+        io.text=lambda *args,**kwargs:"" if args[0]=="forward" else "absent"
+        io.run=lambda *args,**kwargs:self.fail("unexpected removal")
+        io.close()
+        io.close()
+        self.assertIsNone(io.directory)
+        self.assertIsNone(io.port)
+
+    def test_failed_forward_cleanup_retains_directory_identity(self):
+        io=self.make_transport()
+        io.remote_exit_pending=False
+        calls=[]
+        def unavailable(*args,**kwargs):
+            raise Unavailable("adb_failed")
+        io.text=unavailable
+        io.run=lambda *args,**kwargs:calls.append(args)
+        with self.assertRaisesRegex(Unavailable,"forward_cleanup_failed"):
+            io.close()
+        self.assertEqual(io.port,"1234")
+        self.assertIsNotNone(io.directory)
+        self.assertEqual(calls,[])
+        io.text=lambda *args,**kwargs:"" if args[0]=="forward" else "present"
+        io.close()
+        self.assertIsNone(io.port)
+        self.assertIsNone(io.directory)
+        self.assertEqual(len(calls),2)
