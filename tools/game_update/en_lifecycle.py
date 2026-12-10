@@ -56,6 +56,10 @@ def observe(reader):
         loaded=bool(loaded_raw[0])
         if not native:
             phase="controller_teardown"
+        elif phase=="playing" and result!="not_yet":
+            phase="finishing"
+        elif phase=="playing" and not loaded:
+            phase="playing_not_loaded"
         elif phase=="playing":
             # The key-count interpretation is inherited from upstream; the
             # EN generic container offsets are candidates, not proven semantics.

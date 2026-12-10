@@ -415,3 +415,23 @@ completion, null slot, next battle, stationary clock, unknown pause,
 mid-sample completion, torn null slot, invalid enum and process mismatch.
 Live transition/paused validation and full combined lifecycle latency
 remain outstanding. Keep I1 nonzero missed verification open as well.
+
+### P6-I2 additional lifecycle safeguards
+
+Playing controllers must be loaded and have result NOT_YET before
+battlefield acquisition. Otherwise classify as playing_not_loaded or
+finishing; neither publishes battlefield values. Match the actual core
+controller/native identity to the pre/post lifecycle observations.
+Reconfirm the core binding, including scheduler and stage identity when
+available, after optional acquisition domains. A changed binding discards
+the entire row rather than publishing an earlier core snapshot. Four
+additional fixture tests;205 combined regression tests pass.
+
+Live combined lifecycle/units/tiles/details/plain attributes/counters
+run:200 attempts,50.641s wall, all observed verified null-controller
+outside_battle phase, all battlefield domains withheld, zero stale-data
+violations. No active battle or transition in this interval; combined
+active performance, actual pause/completion and next-battle recovery
+remain unverified. User reported a naturally escaped enemy in a battle
+that had already ended; no corresponding counter observation captured.
+Do not infer a nonzero counter reading from that report.

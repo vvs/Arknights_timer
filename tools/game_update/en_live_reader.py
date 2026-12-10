@@ -326,6 +326,8 @@ class Reader:
                 phase_before=lifecycle_observation["phase"]
                 lifecycle_observation=final_lifecycle
                 require(final_key==lifecycle_key
+                        and self.previous is not None
+                        and self.previous[0][:2]==lifecycle_key
                         and final_lifecycle["phase"]==phase_before,
                         "lifecycle_transition_during_sample")
                 captured=self.clock()
@@ -436,6 +438,10 @@ class Reader:
                 counter_observation = {"status":"unavailable","reason":str(exc)}
             except (ValueError,OSError,UnicodeError,struct.error,subprocess.SubprocessError,IndexError,KeyError):
                 counter_observation = {"status":"unavailable","reason":"counter_validation_failed"}
+        if self.lifecycle:
+            # Recheck the exact core binding after optional domains. A matching
+            # controller phase alone does not establish stage or scheduler identity.
+            require(io.read_many(guards)==before,"final_battle_binding_changed")
         require(io.identity() == self.b["process"], "process_identity_changed")
         captured = self.clock()
         require(captured >= sampled >= started, "clock_regressed")

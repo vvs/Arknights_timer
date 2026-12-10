@@ -117,3 +117,40 @@ class LifecycleTests(unittest.TestCase):
         a=self.reader.sample()
         self.assertEqual(a["lifecycle_observation"]["status"],"unavailable")
         self.assertEqual(a["reason"],"process_identity_changed")
+
+    def test_playing_with_terminal_result_not_published(self):
+        self.set_result(1)
+        a=self.reader.sample()
+        self.assertEqual(a["lifecycle_observation"]["phase"],"finishing")
+        self.assertEqual(a["stage"],{})
+        self.assertIsNone(a["battle_id"])
+
+    def test_playing_without_loaded_flag_not_published(self):
+        self.io.blocks[self.bc+self.o["loaded"],1]=bytes([0])
+        a=self.reader.sample()
+        self.assertEqual(a["lifecycle_observation"]["phase"],"playing_not_loaded")
+        self.assertEqual(a["stage"],{})
+
+    def test_core_binding_must_match_lifecycle(self):
+        original=self.reader._sample
+        def wrong_binding(started):
+            row=original(started)
+            key,frame=self.reader.previous
+            self.reader.previous=((0x1234,*key[1:]),frame)
+            return row
+        with patch.object(self.reader,"_sample",side_effect=wrong_binding):
+            a=self.reader.sample()
+        self.assertEqual(a["reason"],"lifecycle_transition_during_sample")
+        self.assertEqual(a["stage"],{})
+
+    def test_changed_scheduler_after_counter_discards_entire_row(self):
+        self.reader.counters=True
+        def changed(*args,**kwargs):
+            self.io.blocks[self.bc+OFFSET["controller_scheduler"],8]=q(0x1234)
+            return {"status":"candidate_observed","frame":660}
+        with patch("tools.game_update.en_battle_counters.collect",side_effect=changed):
+            a=self.reader.sample()
+        self.assertEqual(a["reason"],"final_battle_binding_changed")
+        self.assertEqual(a["stage"],{})
+        self.assertNotIn("counter_observation",a)
+        self.assertIsNone(a["battle_id"])
