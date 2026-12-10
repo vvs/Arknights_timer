@@ -46,3 +46,20 @@ query the slot again and respect its receipt-age limit.
 This is not an unattended daemon. Session replacement is driven by the
 benchmark, not automatic production reconnection. No forced device loss,
 multi-hour endurance or independent account authentication is established.
+
+## Independent clock experiment
+
+ClockEcho is a bounded test-only program answering 600 numbered probes
+with its own elapsed-realtime receive/send timestamps. ClockLab estimates
+a conditional offset interval from the four causal timestamps; it does
+not assume symmetric delays. A caller must justify a relative rate bound
+and pin both clock epochs. Recent intervals are intersected, and stale
+or contradictory bounds are rejected. The result is a range, not a
+guaranteed exact timestamp or an independently certified clock mapping.
+
+The Dec 10 isolated experiment used a 1000 ppm assumed drift bound, a
+250 ms probe age limit and a rolling window of 20 probes. Three separate
+sessions completed successfully. These short tests neither establish that
+rate bound for all conditions nor calibrate any existing game source or
+continuous publisher session. No live reader or MAA integration uses
+this module.
