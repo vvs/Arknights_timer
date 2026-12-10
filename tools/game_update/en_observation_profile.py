@@ -32,6 +32,7 @@ def load_profile(path=PROFILE_PATH):
         "controller_map", "map_tiles", "tiles_header", "character_root_tile", "enemy_current_tile",
         "character_created", "enemy_created", "entity_respawn_count", "entity_hp",
         "enemy_previous_position", "tile_graphic", "graphic_grid",
+        "entity_located", "entity_direction", "entity_finish_reason", "entity_max_sp",
     }
     if set(unit_fields) != expected_unit_fields:
         raise ValueError("unexpected unit candidate definitions")

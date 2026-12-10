@@ -260,3 +260,28 @@ six with changed collection indices. No observed ID/type conflicts.
 the remaining30 differ by at most0.581 grid units on either axis.
 The two fields represent different time/position semantics; no forced
 rounding or independent visual validation. All173 combined tests pass.
+
+## Frame-aligned stage and unit observations; plain additional attributes
+
+Optional `--unit-attributes` requires `--units --unit-details`. It adds
+location boolean, raw direction code, raw finish-reason code and maximum
+SP candidates for supported entity classes. Unknown or invalid values
+remain null; zero and false are preserved. No direction/finish-code semantic
+mapping is asserted. Current SP and cached maximum HP remain unavailable
+because the upstream paths use protected layouts.
+
+Whenever unit observations are accepted, the final frame-guarded acquisition
+also reads and validates the stage clock and total enemies. The outer stage
+fields then represent the same guarded frame as the unit observation.
+If final stage validation fails, the original core observation is retained
+and the unit domain is unavailable. This is not an atomic engine snapshot.
+
+Live IS resource Obt/Roguelike/RO1/level_rogue1_1-4:120/120 core,
+115/120 detailed accepted (95.8%), five binding-change rejections,
+no frame-change rejections; 115/115 stage/unit frame agreement,
+median full acquisition109ms. Fang/Kroos/Wang maximum SP25/4/50;
+five Stones maximum SP0, HP1080 in last accepted sample. Raw enum codes
+and candidate HP not independently verified. An attempted screenshot
+bracket immediately afterward encountered no_active_battle in all ten
+attempts; no paired screenshot or visual verification obtained.
+Six new regression tests,179 combined PASS.

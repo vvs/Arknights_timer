@@ -283,12 +283,14 @@ def decode_clock(frame_raw, fp_raw, float_raw, delta_raw):
 
 
 class Reader:
-    def __init__(self, io, binding, clock=monotonic_ms, stage_index=None, units=False, unit_tiles=False, unit_details=False):
+    def __init__(self, io, binding, clock=monotonic_ms, stage_index=None, units=False, unit_tiles=False, unit_details=False,
+                 unit_attributes=False):
         self.io, self.b, self.clock = io, binding, clock
         self.stage_index = stage_index
         self.units = units
         self.unit_tiles = unit_tiles
         self.unit_details = unit_details
+        self.unit_attributes = unit_attributes
         self.klass = int(binding["class_address"], 16)
         self.sf = int(binding["static_fields_address"], 16)
         self.signature = struct.pack("<QQ", *(int(x, 16) for x in binding["metadata_name_pointers"]))
@@ -379,7 +381,16 @@ class Reader:
             from tools.game_update.en_unit_observation import collect, UnitReadError
             try:
                 unit_observation = collect(io,obj,self.slot,self.sf,guards,before,self.clock,tiles=self.unit_tiles,
-                                           details=self.unit_details,identity_scope_key=f"{self.session}-{next_generation}")
+                                           details=self.unit_details,identity_scope_key=f"{self.session}-{next_generation}",
+                                           stage_requests=fields,attributes=self.unit_attributes)
+                confirmed = unit_observation.pop("_stage_confirmation")
+                require(confirmed[0] == confirmed[-1], "unit_stage_frame_changed")
+                uf, ufp, usec, udelta = decode_clock(*confirmed[:4])
+                require(uf == unit_observation["frame"] and uf >= frame, "unit_stage_frame_mismatch")
+                utotal = struct.unpack("<i", confirmed[4])[0]
+                require(0 <= utotal <= 10000, "unit_stage_total_invalid")
+                frame, fp, sec, delta, total = uf, ufp, usec, udelta, utotal
+                unit_observation["stage_alignment"] = "same_frame_guarded_pass"
             except (UnitReadError, Unavailable) as exc:
                 unit_observation = {"status":"unavailable","reason":str(exc)}
             except (ValueError, OSError, UnicodeError, struct.error,
@@ -441,6 +452,7 @@ def main():
     p.add_argument("--units", action="store_true", help="experimental unit collection identities")
     p.add_argument("--unit-tiles", action="store_true", help="experimental map-relative unit tiles")
     p.add_argument("--unit-details", action="store_true", help="experimental plain combat fields and identity candidates")
+    p.add_argument("--unit-attributes", action="store_true", help="experimental plain location/direction/finish/max-SP fields")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--hz", type=float, default=5)
     a = p.parse_args()
@@ -459,7 +471,10 @@ def main():
         require(not a.units or bool(a.memsrv), "units_require_native_transport")
         require(not a.unit_tiles or a.units, "unit_tiles_require_units")
         require(not a.unit_details or a.units, "unit_details_require_units")
-        reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index, units=a.units, unit_tiles=a.unit_tiles, unit_details=a.unit_details)
+        require(not a.unit_attributes or a.unit_details, "unit_attributes_require_details")
+        reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index,
+                        units=a.units, unit_tiles=a.unit_tiles, unit_details=a.unit_details,
+                        unit_attributes=a.unit_attributes)
         for i in range(a.samples):
             start = time.monotonic()
             row = reader.sample()

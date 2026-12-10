@@ -197,6 +197,26 @@
       "offset": 32,
       "encoding": "i32_pair",
       "evidence": "upstream_candidate"
+    },
+    "entity_located": {
+      "offset": 136,
+      "encoding": "u8",
+      "evidence": "extracted_candidate"
+    },
+    "entity_direction": {
+      "offset": 212,
+      "encoding": "i32",
+      "evidence": "extracted_candidate"
+    },
+    "entity_finish_reason": {
+      "offset": 320,
+      "encoding": "i32",
+      "evidence": "extracted_candidate"
+    },
+    "entity_max_sp": {
+      "offset": 352,
+      "encoding": "i32",
+      "evidence": "extracted_candidate"
     }
   }
 }

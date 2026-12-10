@@ -106,10 +106,16 @@ class Fixture:
         for addr in (0x8200,0x8300):
             self.data[addr+self.o["enemy_previous_position"],8]=struct.pack("<ff",1.25,2.5)
 
-    def collect(self,tiles=False,details=False,scope="test-epoch"):
+    def add_attributes(self):
+        for addr in (0x8000,0x8100,0x8200,0x8300):
+            for field,value in (("entity_direction",3),("entity_finish_reason",0),("entity_max_sp",25)):
+                self.data[addr+self.o[field],4]=i(value)
+            self.data[addr+self.o["entity_located"],1]=b"\x01"
+
+    def collect(self,tiles=False,details=False,scope="test-epoch",attributes=False,stage_requests=()):
         return collect(self,self.controller,self.slot,self.static,
                        [(self.slot,8)],[q(self.controller)],self.clock,tiles=tiles,
-                       details=details,identity_scope_key=scope)
+                       details=details,identity_scope_key=scope,attributes=attributes,stage_requests=stage_requests)
 
 
 class UnitObservationTests(unittest.TestCase):
@@ -299,6 +305,45 @@ class UnitObservationTests(unittest.TestCase):
         f.read_many=read_many
         with self.assertRaisesRegex(UnitReadError,"unit_binding_changed"):
             f.collect(tiles=True,details=True)
+
+    def test_plain_attributes_and_zero(self):
+        f=Fixture();f.add_details();f.add_attributes()
+        f.data[0x8200+f.o["entity_located"],1]=b"\x00"
+        f.data[0x8200+f.o["entity_max_sp"],4]=i(0)
+        x=f.collect(details=True,attributes=True)["collections"]["enemies"]["entities"][0]
+        self.assertIs(x["located_candidate"],False)
+        self.assertEqual(x["max_sp_candidate"],0)
+        self.assertEqual(x["direction_code_candidate"],3)
+        self.assertEqual(x["finish_reason_code_candidate"],0)
+
+    def test_invalid_plain_attributes_remain_null(self):
+        f=Fixture();f.add_details();f.add_attributes()
+        f.data[0x8200+f.o["entity_located"],1]=b"\x02"
+        f.data[0x8200+f.o["entity_max_sp"],4]=i(-1)
+        f.data[0x8200+f.o["entity_direction"],4]=i(256)
+        f.data[0x8200+f.o["entity_finish_reason"],4]=i(-1)
+        x=f.collect(details=True,attributes=True)["collections"]["enemies"]["entities"][0]
+        for field in ("located_candidate","max_sp_candidate","direction_code_candidate","finish_reason_code_candidate"):
+            self.assertIsNone(x[field])
+
+    def test_stage_requests_in_final_guarded_batch(self):
+        f=Fixture();f.add_details();f.max_batch=512
+        f.data[0x15000,4]=i(38)
+        requests=[]
+        original=f.read_many
+        def read_many(req):
+            requests.append(list(req))
+            return original(req)
+        f.read_many=read_many
+        x=f.collect(details=True,stage_requests=[(0x15000,4)])
+        self.assertEqual(x["_stage_confirmation"],[i(38)])
+        self.assertEqual(requests[-1][-2],(0x15000,4))
+        self.assertEqual(requests[-1][0],requests[-1][-1])
+
+    def test_attributes_require_details(self):
+        f=Fixture()
+        with self.assertRaisesRegex(UnitReadError,"attributes_require_details"):
+            f.collect(attributes=True)
 
     def test_collection_root_change_rejected(self):
         f=Fixture()

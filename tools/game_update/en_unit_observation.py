@@ -34,9 +34,11 @@ def batches(io, requests):
 
 
 def collect(io, controller, slot, static, core_guard_requests, core_guard_values, clock,
-            tiles=False, details=False, identity_scope_key=None):
+            tiles=False, details=False, identity_scope_key=None,
+            stage_requests=(), attributes=False):
     if details:
         check(isinstance(identity_scope_key,str) and bool(identity_scope_key),"missing_identity_scope")
+    check(not attributes or details,"attributes_require_details")
     # Candidate fields are deliberately isolated from previously validated core.
     o = {k: v["offset"] for k, v in PROFILE["unit_candidate_fields"].items()}
     started = clock()
@@ -218,6 +220,16 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
                     if kind == "enemies":
                         dynamic.append(((member+o["enemy_previous_position"],8), item,
                                         "previous_position_candidate"))
+            if attributes:
+                item.update(located_candidate=None, direction_code_candidate=None,
+                            finish_reason_code_candidate=None, max_sp_candidate=None)
+                if accepted:
+                    for key,field,size in (
+                        ("located_candidate","entity_located",1),
+                        ("direction_code_candidate","entity_direction",4),
+                        ("finish_reason_code_candidate","entity_finish_reason",4),
+                        ("max_sp_candidate","entity_max_sp",4)):
+                        dynamic.append(((member+o[field],size),item,key))
             if tile_index is not None:
                 item["tile_candidate"] = None
                 if details:
@@ -268,7 +280,7 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
     # Native packed reads bracket the confirmation and the mutable values
     # with frame reads on-device, not with separate host round trips.
     # This is frame-guarded, not an atomic engine snapshot.
-    requests = roots + [request for request,_,_ in dynamic]
+    requests = roots + [request for request,_,_ in dynamic] + list(stage_requests)
     if getattr(io,"max_batch",0) >= len(requests)+2:
         blocks = io.read_many([f] + requests + [f])
         start_frame, end_frame = blocks[0], blocks[-1]
@@ -280,20 +292,31 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
     check(start_frame == end_frame,"unit_frame_changed")
     check(values[:len(roots)] == expected,"unit_binding_changed")
     check(len(values) == len(requests),"unit_response_length")
-    for (_,item,field),raw in zip(dynamic,values[len(roots):]):
+    for (_,item,field),raw in zip(dynamic,values[len(roots):len(roots)+len(dynamic)]):
         if field == "hp_candidate":
             hp = struct.unpack("<q",raw)[0]/(1<<32)
             if 0 <= hp <= 1000000000:
                 item[field] = hp
-        else:
+        elif field == "previous_position_candidate":
             x,y = struct.unpack("<ff",raw)
             if math.isfinite(x) and math.isfinite(y) and abs(x)<=10000 and abs(y)<=10000:
                 item[field] = {"x":x,"y":y,"scope":"engine_previous_frame_unmapped"}
+        elif field == "located_candidate":
+            if raw in (b"\x00",b"\x01"):
+                item[field] = bool(raw[0])
+        else:
+            value = unpack_i(raw)
+            limit = 100000 if field == "max_sp_candidate" else 255
+            if 0 <= value <= limit:
+                item[field] = value
     ended = clock()
     check(0 <= ended-started <= 200,"unit_observation_expired")
     result = {"status":"candidate_observed","scope":"unit_manager_membership",
             "identity_scope":"sample_only","frame":struct.unpack("<I",end_frame)[0],
             "sampled_ms":started,"validated_ms":ended,"collections":domains}
+    if stage_requests:
+        # Private transport back to Reader; never exposed as raw bytes in JSON.
+        result["_stage_confirmation"] = values[len(roots)+len(dynamic):]
     if details:
         result["identity_scope"] = "reader_epoch_object_creation_respawn_candidate"
         result["attribute_scope"] = "plain_fields_candidate_not_independently_validated"

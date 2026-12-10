@@ -114,6 +114,30 @@ class ReaderTests(unittest.TestCase):
         self.assertLessEqual(x["stage"]["game_time_s"]["sampled_ms"],x["captured_ms"])
         self.assertEqual(x["battle_identity_scope"],"reader_local_epoch")
 
+    def test_unit_stage_frame_replaces_earlier_core_frame(self):
+        from unittest.mock import patch
+        self.reader.units=True
+        def confirmation(*args,**kwargs):
+            self.io.set_clock(664)
+            values=self.io.read_many(kwargs["stage_requests"])
+            return {"status":"candidate_observed","frame":664,"_stage_confirmation":values}
+        with patch("tools.game_update.en_unit_observation.collect",side_effect=confirmation):
+            x=self.reader.sample()
+        self.assertEqual(x["stage"]["fixed_frame"]["value"],664)
+        self.assertEqual(x["unit_observation"]["frame"],664)
+        self.assertEqual(x["unit_observation"]["stage_alignment"],"same_frame_guarded_pass")
+        self.assertNotIn("_stage_confirmation",x["unit_observation"])
+
+    def test_unit_stage_mismatch_keeps_core_only(self):
+        from unittest.mock import patch
+        self.reader.units=True
+        def confirmation(*args,**kwargs):
+            return {"status":"candidate_observed","frame":999,"_stage_confirmation":self.io.read_many(kwargs["stage_requests"])}
+        with patch("tools.game_update.en_unit_observation.collect",side_effect=confirmation):
+            x=self.reader.sample()
+        self.assertEqual(x["stage"]["fixed_frame"]["value"],660)
+        self.assertEqual(x["unit_observation"],{"status":"unavailable","reason":"unit_stage_frame_mismatch"})
+
     def test_advance_and_reset(self):
         a = self.reader.sample()
         self.io.set_clock(989)
