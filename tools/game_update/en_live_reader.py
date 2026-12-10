@@ -270,10 +270,11 @@ def decode_clock(frame_raw, fp_raw, float_raw, delta_raw):
 
 
 class Reader:
-    def __init__(self, io, binding, clock=monotonic_ms, stage_index=None, units=False):
+    def __init__(self, io, binding, clock=monotonic_ms, stage_index=None, units=False, unit_tiles=False):
         self.io, self.b, self.clock = io, binding, clock
         self.stage_index = stage_index
         self.units = units
+        self.unit_tiles = unit_tiles
         self.klass = int(binding["class_address"], 16)
         self.sf = int(binding["static_fields_address"], 16)
         self.signature = struct.pack("<QQ", *(int(x, 16) for x in binding["metadata_name_pointers"]))
@@ -361,7 +362,7 @@ class Reader:
         if self.units:
             from tools.game_update.en_unit_observation import collect, UnitReadError
             try:
-                unit_observation = collect(io,obj,self.slot,self.sf,guards,before,self.clock)
+                unit_observation = collect(io,obj,self.slot,self.sf,guards,before,self.clock,tiles=self.unit_tiles)
             except (UnitReadError, Unavailable) as exc:
                 unit_observation = {"status":"unavailable","reason":str(exc)}
             except (ValueError, OSError, UnicodeError, struct.error,
@@ -423,6 +424,7 @@ def main():
     p.add_argument("--memsrv-sha256", help="independently pinned helper digest")
     p.add_argument("--stage-table", help="pinned EN stage table for resource resolution")
     p.add_argument("--units", action="store_true", help="experimental unit collection identities")
+    p.add_argument("--unit-tiles", action="store_true", help="experimental map-relative unit tiles")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--hz", type=float, default=5)
     a = p.parse_args()
@@ -439,7 +441,8 @@ def main():
             io = AdbReadOnly(a.adb, a.serial)
         stage_index = load_stage_index(a.stage_table) if a.stage_table else None
         require(not a.units or bool(a.memsrv), "units_require_native_transport")
-        reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index, units=a.units)
+        require(not a.unit_tiles or a.units, "unit_tiles_require_units")
+        reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index, units=a.units, unit_tiles=a.unit_tiles)
         for i in range(a.samples):
             start = time.monotonic()
             row = reader.sample()

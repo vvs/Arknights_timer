@@ -174,3 +174,28 @@ manual tile selection and marker rendering, provenance in the export document,
 no marker leakage into other samples, return to annotated sample, clearing,
 and skipping unavailable samples. This is a UI smoke test with a dummy image,
 not verification of actual screenshot alignment or game coordinates.
+
+## Experimental map-relative unit tiles
+
+Use `--units --unit-tiles` to add candidate grid positions. The live Map
+and Tiles2D roots are type-checked, the array length must equal rows times
+columns, and the map must contain unique non-null tile references. A unit's
+root/current tile must be a member of that map and have verified Tile class
+ancestry. Token root-tile reads require Character ancestry. Unrecognized
+units or missing/nonmember tiles retain null positions. Coordinates follow
+the upstream row-major bottom-left convention; independent orientation
+verification is still pending. These are root/current tiles, not continuous
+enemy positions, not independently verified visible occupancy. The original
+ID-only mode remains available. Repeated identical confirmation reads are
+deduplicated; inconsistent discovery values and changed guards are rejected.
+
+Actual moving IS observation, Traveler From Afar, 11x7 map: 120 attempts,
+120 core observations, 66 accepted unit/tile snapshots, 54 frame-change
+rejections, median full duration140ms. All accepted live dimensions match
+the pinned static map. Across accepted snapshots 462/462 Character and
+300/300 Token member occurrences yielded tile coordinates; 30/36 Enemy
+occurrences yielded coordinates, 66 Trap occurrences were unsupported.
+Counts are repeated per-sample member occurrences, not unique entities.
+An independent graphic-coordinate/static-key cross-check was attempted
+afterwards but the battle was no longer active; no cross-check result.
+No new persistent identities, HP/SP, protected fields, or game actions.

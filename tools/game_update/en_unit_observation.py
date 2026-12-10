@@ -30,7 +30,7 @@ def batches(io, requests):
             for v in io.read_many(requests[i:i+64])]
 
 
-def collect(io, controller, slot, static, core_guard_requests, core_guard_values, clock):
+def collect(io, controller, slot, static, core_guard_requests, core_guard_values, clock, tiles=False):
     # Candidate fields are deliberately isolated from previously validated core.
     o = {k: v["offset"] for k, v in PROFILE["unit_candidate_fields"].items()}
     started = clock()
@@ -56,6 +56,27 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
             check(name == expected_class, "unit_class_mismatch")
         return name
 
+    tile_index = None
+    dimensions = None
+    if tiles:
+        map_addr = ptr(controller+o["controller_map"])
+        identity(map_addr,("Map","Torappu.Battle"))
+        tiles_addr = ptr(map_addr+o["map_tiles"])
+        check(identity(tiles_addr)[0] == "Tiles2D","map_tiles_class_mismatch")
+        array, cols, rows = struct.unpack("<Qii",remember(tiles_addr+o["tiles_header"],16))
+        check(1 <= cols <= 128 and 1 <= rows <= 128 and cols*rows <= 512,
+              "map_dimensions_invalid")
+        check(identity(array)[0].endswith("[]"),"map_array_type_mismatch")
+        check(unpack_q(remember(array+o["array_length"],8)) == cols*rows,
+              "map_array_length_mismatch")
+        pointers = []
+        for i in range(0,cols*rows,24):
+            size = min(24,cols*rows-i)*8
+            pointers.extend(struct.unpack("<"+"Q"*(size//8),remember(array+o["array_items"]+i*8,size)))
+        check(all(pointers) and len(set(pointers)) == len(pointers),"map_tile_membership_invalid")
+        tile_index = {address:divmod(i,cols) for i,address in enumerate(pointers)}
+        dimensions = {"rows":rows,"cols":cols,"coordinates":"bottom-left-row-col",
+                      "evidence":"candidate_upstream_row_major"}
     manager = ptr(controller+o["controller_unit_manager"])
     identity(manager,("UnitManager","Torappu.Battle"))
     domains = {}
@@ -89,6 +110,7 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
             name, namespace = class_identity(klass)
             item = {"sample_member_index":i,"class_name":name}
             accepted = (name,namespace) == (class_name,"Torappu.Battle")
+            character_layout = accepted and kind == "allies"
             if kind == "allies" and (name,namespace) == ("Token","Torappu.Battle"):
                 # Only use the inherited field if the verified parent chain
                 # reaches Character or Entity, not merely from the class name.
@@ -102,6 +124,7 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
                     if class_identity(ancestor) in (("Character","Torappu.Battle"),
                                                     ("Entity","Torappu.Battle")):
                         accepted = True
+                        character_layout = class_identity(ancestor) == ("Character","Torappu.Battle")
                         break
             if accepted:
                 string = ptr(member+o["entity_id"])
@@ -113,6 +136,23 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
                         text = raw.decode("utf-16-le")
                         if re.fullmatch(r"[A-Za-z0-9_#.-]+",text):
                             item["type_id"] = text
+            if tile_index is not None:
+                item["tile_candidate"] = None
+                if character_layout or (kind == "enemies" and accepted):
+                    tile = ptr(member+o["character_root_tile" if character_layout else "enemy_current_tile"])
+                    if tile in tile_index:
+                        # Membership in the current map and type ancestry must both agree.
+                        klass = ptr(tile)
+                        visited = set()
+                        for _ in range(8):
+                            if not klass or klass in visited:
+                                break
+                            visited.add(klass)
+                            if class_identity(klass) == ("Tile","Torappu.Battle"):
+                                row,col = tile_index[tile]
+                                item["tile_candidate"] = {"row":row,"col":col}
+                                break
+                            klass = ptr(klass+OFFSET["class_parent"])
             if "type_id" not in item:
                 partial = True
             entities.append(item)
@@ -122,6 +162,13 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
     # Re-read all roots/headers, member pointers, class pointers and IDs.
     # Require the final confirmation pass to fit inside one logical frame.
     f = (static+OFFSET["clock_frame"],4)
+    # Deduplicate identical guards, but reject inconsistent observations
+    # of the same address during discovery rather than masking them.
+    unique = {}
+    for request,value in zip(roots,expected):
+        check(request not in unique or unique[request] == value,"unit_discovery_changed")
+        unique[request] = value
+    roots,expected = list(unique),list(unique.values())
     start_frame = io.read(*f)
     actual = batches(io, roots)
     end_frame = io.read(*f)
@@ -129,6 +176,10 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
     check(actual == expected,"unit_binding_changed")
     ended = clock()
     check(0 <= ended-started <= 200,"unit_observation_expired")
-    return {"status":"candidate_observed","scope":"unit_manager_membership",
+    result = {"status":"candidate_observed","scope":"unit_manager_membership",
             "identity_scope":"sample_only","frame":struct.unpack("<I",end_frame)[0],
             "sampled_ms":started,"validated_ms":ended,"collections":domains}
+    if dimensions is not None:
+        result["map_dimensions"] = dimensions
+        result["tile_scope"] = "candidate_root_or_current_tile_not_continuous_position"
+    return result

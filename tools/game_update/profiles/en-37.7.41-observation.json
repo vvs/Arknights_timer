@@ -137,6 +137,31 @@
       "offset": 304,
       "encoding": "pointer",
       "evidence": "extracted_candidate"
+    },
+    "controller_map": {
+      "offset": 40,
+      "encoding": "pointer",
+      "evidence": "extracted_runtime_checked"
+    },
+    "map_tiles": {
+      "offset": 48,
+      "encoding": "pointer",
+      "evidence": "extracted_runtime_checked"
+    },
+    "tiles_header": {
+      "offset": 16,
+      "encoding": "pointer_i32_i32",
+      "evidence": "upstream_candidate"
+    },
+    "character_root_tile": {
+      "offset": 888,
+      "encoding": "pointer",
+      "evidence": "extracted_candidate"
+    },
+    "enemy_current_tile": {
+      "offset": 800,
+      "encoding": "pointer",
+      "evidence": "extracted_candidate"
     }
   }
 }

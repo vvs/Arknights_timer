@@ -78,9 +78,27 @@ class Fixture:
         self.clock_value+=10
         return self.clock_value
 
-    def collect(self):
+    def add_map(self):
+        o=self.o
+        self.setptr(self.controller+o["controller_map"],0x9000)
+        self.object(0x9000,0x9100,("Map","Torappu.Battle"))
+        self.setptr(0x9000+o["map_tiles"],0x9200)
+        self.object(0x9200,0x9300,("Tiles2D","Torappu"))
+        self.data[0x9200+o["tiles_header"],16]=struct.pack("<Qii",0x9400,3,2)
+        self.object(0x9400,0x9500,("Tile[]","Torappu.Battle"))
+        self.data[0x9400+o["array_length"],8]=q(6)
+        addresses=[0xa000+i*0x100 for i in range(6)]
+        self.data[0x9400+o["array_items"],48]=b"".join(q(a) for a in addresses)
+        for a in addresses:
+            self.object(a,0x9600,("Tile","Torappu.Battle"))
+        self.setptr(0x8000+o["character_root_tile"],addresses[4])
+        self.setptr(0x8100+o["character_root_tile"],addresses[5])
+        self.setptr(0x8200+o["enemy_current_tile"],addresses[2])
+        self.setptr(0x8300+o["enemy_current_tile"],0)
+
+    def collect(self,tiles=False):
         return collect(self,self.controller,self.slot,self.static,
-                       [(self.slot,8)],[q(self.controller)],self.clock)
+                       [(self.slot,8)],[q(self.controller)],self.clock,tiles=tiles)
 
 
 class UnitObservationTests(unittest.TestCase):
@@ -133,6 +151,46 @@ class UnitObservationTests(unittest.TestCase):
         a=f.collect()["collections"]["allies"]
         self.assertEqual(a["identity_coverage"],"partial")
         self.assertNotIn("type_id",a["entities"][1])
+
+    def test_live_map_membership_candidate_tiles(self):
+        f=Fixture();f.add_map()
+        x=f.collect(tiles=True)
+        self.assertEqual(x["map_dimensions"]["rows"],2)
+        self.assertEqual(x["map_dimensions"]["cols"],3)
+        self.assertEqual(x["collections"]["allies"]["entities"][0]["tile_candidate"],{"row":1,"col":1})
+        self.assertEqual(x["collections"]["allies"]["entities"][1]["tile_candidate"],{"row":1,"col":2})
+        self.assertEqual(x["collections"]["enemies"]["entities"][0]["tile_candidate"],{"row":0,"col":2})
+        self.assertIsNone(x["collections"]["enemies"]["entities"][1]["tile_candidate"])
+
+    def test_map_array_length_rejected(self):
+        f=Fixture();f.add_map()
+        f.data[0x9400+f.o["array_length"],8]=q(5)
+        with self.assertRaisesRegex(UnitReadError,"map_array_length_mismatch"):
+            f.collect(tiles=True)
+
+    def test_duplicate_map_tile_rejected(self):
+        f=Fixture();f.add_map()
+        f.data[0x9400+f.o["array_items"],48]=q(0xa000)*6
+        with self.assertRaisesRegex(UnitReadError,"map_tile_membership_invalid"):
+            f.collect(tiles=True)
+
+    def test_unmatched_tile_not_published(self):
+        f=Fixture();f.add_map()
+        f.setptr(0x8200+f.o["enemy_current_tile"],0xffff)
+        x=f.collect(tiles=True)
+        self.assertIsNone(x["collections"]["enemies"]["entities"][0]["tile_candidate"])
+
+    def test_changed_tile_pointer_rejected(self):
+        f=Fixture();f.add_map()
+        f.change=lambda: f.setptr(0x8000+f.o["character_root_tile"],0xa000)
+        with self.assertRaisesRegex(UnitReadError,"unit_binding_changed"):
+            f.collect(tiles=True)
+
+    def test_id_only_mode_unchanged(self):
+        f=Fixture()
+        x=f.collect()
+        self.assertNotIn("map_dimensions",x)
+        self.assertNotIn("tile_candidate",x["collections"]["allies"]["entities"][0])
 
     def test_collection_root_change_rejected(self):
         f=Fixture()
