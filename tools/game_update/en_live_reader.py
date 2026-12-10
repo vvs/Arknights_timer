@@ -551,7 +551,9 @@ def main():
     p.add_argument("--cached-stats", action="store_true", help="experimental current SP and cached combat stats")
     p.add_argument("--counters", action="store_true", help="experimental independently guarded battlefield counters")
     p.add_argument("--lifecycle", action="store_true", help="experimental explicit controller lifecycle checks")
-    p.add_argument("--managed", action="store_true", help="bounded connection recovery with pinned binding")
+    p.add_argument("--managed", action="store_true", help="bounded connection recovery")
+    p.add_argument("--recover-adb", action="store_true",
+                   help="reconnect only the explicit loopback TCP endpoint; never change permissions")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--hz", type=float, default=5)
     a = p.parse_args()
@@ -567,7 +569,11 @@ def main():
                 "binding_mode_invalid")
         if a.memsrv:
             require(a.samples / a.hz <= 60, "native_session_limit")
+        require(not a.recover_adb or a.managed, "adb_recovery_requires_managed")
         def transport_factory():
+            if a.recover_adb:
+                from tools.game_update.en_adb_transport import ensure_transport
+                ensure_transport(a.adb, a.serial)
             if a.memsrv:
                 return MemsrvReadOnly(a.adb, a.serial, a.memsrv, a.memsrv_sha256)
             return AdbReadOnly(a.adb, a.serial)

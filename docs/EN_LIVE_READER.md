@@ -531,3 +531,31 @@ terminal connection error, and do not request root or restart ADB.
 A managed CLI run that ends disconnected also exits nonzero. Actual
 post-reboot successful discovery is pending restoration of the previously
 authorized emulator environment by its owner.
+
+
+### P6-I3: environment preparation and opt-in ADB transport recovery
+
+Keep administrator-controlled emulator preparation separate from the
+observer. In the local test environment the already existing, independently
+tested Battle Cats ADB recovery helper restored the previously configured
+debug-emulator root after the user requested preparation. Its existing
+controller/watchdog guards were honored. No Battle Cats account data was
+read or changed, and the observer does not import this machine-local helper.
+
+With --managed --recover-adb, the observer checks the explicit loopback TCP
+endpoint before each new connection. An already healthy transport is left
+untouched. Missing transports receive at most three targeted connection
+attempts; only a listing-confirmed offline matching endpoint may be
+disconnected. No automatic alternative serial, global ADB restart, game
+restart, or permission change. The optional flag does not repair an
+unresponsive shell on an otherwise healthy transport, and missing root
+continues to block with existing_root_unavailable. Recovery is bounded by
+per-command timeouts and the attempt budget, not a hard real-time deadline.
+The operator is responsible for selecting the correct account/device.
+
+After a real MuMu reboot and separate environment preparation, automatic
+binding discovery with no old binding file produced 30/30 observed playing
+samples in the new game process, with zero stale-data violations and clean
+shutdown. This validates fresh startup after a reboot, not uninterrupted
+observer survival through a reboot. Active observer recovery when device
+cleanup cannot be confirmed still fails closed.

@@ -25,10 +25,11 @@ TERMINAL = frozenset({
     "native_protocol_mismatch", "metadata_digest_mismatch",
     "metadata_identity_mismatch", "binding_scan_scope_invalid",
     "binding_ambiguous", "binding_discovery_budget", "binding_candidate_limit",
-    "binding_scan_response_invalid",
+    "binding_scan_response_invalid", "adb_recovery_endpoint_invalid",
 })
 READINESS_FAILURE = frozenset({
-    "process_unavailable", "adb_failed", "metadata_mapping_unavailable",
+    "process_unavailable", "adb_failed", "adb_transport_unavailable",
+    "metadata_mapping_unavailable",
     "binding_not_ready",
 })
 CONNECTION_FAILURE = frozenset({
