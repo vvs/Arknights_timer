@@ -33,6 +33,7 @@ def load_profile(path=PROFILE_PATH):
         "character_created", "enemy_created", "entity_respawn_count", "entity_hp",
         "enemy_previous_position", "tile_graphic", "graphic_grid",
         "entity_located", "entity_direction", "entity_finish_reason", "entity_max_sp",
+        "entity_sp", "entity_attributes", "attributes_cached", "attributes_dirty_mask",
     }
     if set(unit_fields) != expected_unit_fields:
         raise ValueError("unexpected unit candidate definitions")
@@ -41,6 +42,18 @@ def load_profile(path=PROFILE_PATH):
                 or field["evidence"] not in ("extracted_runtime_checked",
                                               "upstream_candidate", "extracted_candidate")):
             raise ValueError("invalid unit candidate definition")
+    if data["obscured_fp_layout"] != {
+        "size":40,"key_offset":0,"value_offset":8,"initialized_offset":16,
+        "check_value_offset":24,"check_active_offset":32,
+        "evidence":"extracted_value_type_layout_and_upstream_encoding",
+    }:
+        raise ValueError("unsupported numeric layout")
+    if data["cached_attribute_indices"] != {
+        "max_hp_candidate":0,"atk_candidate":1,"def_candidate":2,"res_candidate":3,
+        "cost_candidate":4,"block_count_candidate":5,"move_speed_candidate":6,
+        "attack_speed_candidate":7,"base_attack_time_candidate":8,
+    }:
+        raise ValueError("unsupported cached attribute indices")
     return data, hashlib.sha256(raw).hexdigest()
 
 

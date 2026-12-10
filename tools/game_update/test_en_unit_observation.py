@@ -1,7 +1,7 @@
 import struct
 import unittest
 
-from tools.game_update.en_unit_observation import collect, UnitReadError
+from tools.game_update.en_unit_observation import collect, UnitReadError, decode_obscured_fp
 from tools.game_update.en_observation_profile import OFFSET, PROFILE
 
 
@@ -11,6 +11,17 @@ def q(n):
 
 def i(n):
     return struct.pack("<i", n)
+
+
+def numeric_fixture(value, initialized=1, active=1, check_value=None):
+    raw=bytearray(40)
+    bits=round(value*(1<<32)) & ((1<<64)-1)
+    key=0x123456789abcdef0
+    struct.pack_into("<QQ",raw,0,key,key^bits)
+    raw[16]=initialized
+    struct.pack_into("<Q",raw,24,bits if check_value is None else check_value)
+    raw[32]=active
+    return bytes(raw)
 
 
 class Fixture:
@@ -112,10 +123,23 @@ class Fixture:
                 self.data[addr+self.o[field],4]=i(value)
             self.data[addr+self.o["entity_located"],1]=b"\x01"
 
-    def collect(self,tiles=False,details=False,scope="test-epoch",attributes=False,stage_requests=()):
+    def add_cached_stats(self):
+        for index,member in enumerate((0x8000,0x8100,0x8200,0x8300)):
+            self.data[member+self.o["entity_sp"],40]=numeric_fixture(12.5)
+            attr,array=0x20000+index*0x1000,0x30000+index*0x1000
+            self.setptr(member+self.o["entity_attributes"],attr)
+            self.object(attr,0x5900,("Attributes","Torappu.Battle"))
+            self.setptr(attr+self.o["attributes_cached"],array)
+            self.data[attr+self.o["attributes_dirty_mask"],8]=q(0)
+            self.object(array,0x5a00,("ObscuredFP[]","Torappu"))
+            self.data[array+self.o["array_length"],8]=q(38)
+            for i,value in enumerate((200,30,20,5,8,2,1,100,1.05)):
+                self.data[array+self.o["array_items"]+i*40,40]=numeric_fixture(value)
+
+    def collect(self,tiles=False,details=False,scope="test-epoch",attributes=False,stage_requests=(),cached_stats=False):
         return collect(self,self.controller,self.slot,self.static,
                        [(self.slot,8)],[q(self.controller)],self.clock,tiles=tiles,
-                       details=details,identity_scope_key=scope,attributes=attributes,stage_requests=stage_requests)
+                       details=details,identity_scope_key=scope,attributes=attributes,stage_requests=stage_requests,cached_stats=cached_stats)
 
 
 class UnitObservationTests(unittest.TestCase):
@@ -344,6 +368,46 @@ class UnitObservationTests(unittest.TestCase):
         f=Fixture()
         with self.assertRaisesRegex(UnitReadError,"attributes_require_details"):
             f.collect(attributes=True)
+
+    def test_encoded_numeric_fixture(self):
+        for value in (0,12.5,-3.25,1431):
+            self.assertEqual(decode_obscured_fp(numeric_fixture(value)),value)
+        self.assertEqual(decode_obscured_fp(numeric_fixture(4,active=0,check_value=0)),4)
+
+    def test_invalid_encoded_numeric_unavailable(self):
+        for raw in (b"",numeric_fixture(1,initialized=0),numeric_fixture(1,initialized=2),
+                    numeric_fixture(1,active=2),numeric_fixture(1,check_value=0)):
+            self.assertIsNone(decode_obscured_fp(raw))
+
+    def test_cached_combat_fields(self):
+        f=Fixture();f.add_details();f.add_attributes();f.add_cached_stats()
+        x=f.collect(details=True,attributes=True,cached_stats=True)["collections"]["allies"]["entities"][0]
+        self.assertEqual(x["sp_candidate"],12.5)
+        self.assertEqual(x["cached_attributes"]["max_hp_candidate"],200)
+        self.assertEqual(x["cached_attributes"]["atk_candidate"],30)
+        self.assertEqual(x["cached_attributes"]["block_count_candidate"],2)
+        self.assertEqual(x["cached_attributes_status"],"candidate_cached")
+
+    def test_dirty_cache_field_unavailable(self):
+        f=Fixture();f.add_details();f.add_attributes();f.add_cached_stats()
+        f.data[0x20000+f.o["attributes_dirty_mask"],8]=q(2)
+        x=f.collect(details=True,attributes=True,cached_stats=True)["collections"]["allies"]["entities"][0]
+        self.assertIsNone(x["cached_attributes"]["atk_candidate"])
+        self.assertEqual(x["cached_attributes"]["def_candidate"],20)
+        self.assertEqual(x["cached_attributes_status"],"partial_cached")
+
+    def test_unrecognized_cache_array_unavailable(self):
+        f=Fixture();f.add_details();f.add_attributes();f.add_cached_stats()
+        f.classes[0x5a00]=("Unknown[]","Torappu")
+        x=f.collect(details=True,attributes=True,cached_stats=True)["collections"]["allies"]["entities"][0]
+        self.assertEqual(x["sp_candidate"],12.5)
+        self.assertEqual(x["cached_attributes_status"],"unavailable")
+        self.assertTrue(all(v is None for v in x["cached_attributes"].values()))
+
+    def test_cached_stats_require_attributes(self):
+        f=Fixture()
+        with self.assertRaisesRegex(UnitReadError,"cached_stats_require_attributes"):
+            f.collect(details=True,cached_stats=True)
 
     def test_collection_root_change_rejected(self):
         f=Fixture()

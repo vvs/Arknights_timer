@@ -95,7 +95,7 @@
   "limitations": [
     "Only named fields in this profile are enabled.",
     "Runtime checked means observed in current EN build, not full semantic or lifecycle validation.",
-    "No protected counter fields, RNG, network data; experimental unit fields are separate from validated core fields."
+    "No RNG, network data, integrity modifications or game writes; named experimental unit fields are separate from validated core fields."
   ],
   "unit_candidate_fields": {
     "controller_unit_manager": {
@@ -217,6 +217,46 @@
       "offset": 352,
       "encoding": "i32",
       "evidence": "extracted_candidate"
+    },
+    "entity_sp": {
+      "offset": 80,
+      "encoding": "obscured_q32.32",
+      "evidence": "extracted_candidate"
+    },
+    "entity_attributes": {
+      "offset": 152,
+      "encoding": "pointer",
+      "evidence": "extracted_candidate"
+    },
+    "attributes_cached": {
+      "offset": 80,
+      "encoding": "pointer",
+      "evidence": "extracted_candidate"
+    },
+    "attributes_dirty_mask": {
+      "offset": 96,
+      "encoding": "u64",
+      "evidence": "extracted_candidate"
     }
+  },
+  "obscured_fp_layout": {
+    "size": 40,
+    "key_offset": 0,
+    "value_offset": 8,
+    "initialized_offset": 16,
+    "check_value_offset": 24,
+    "check_active_offset": 32,
+    "evidence": "extracted_value_type_layout_and_upstream_encoding"
+  },
+  "cached_attribute_indices": {
+    "max_hp_candidate": 0,
+    "atk_candidate": 1,
+    "def_candidate": 2,
+    "res_candidate": 3,
+    "cost_candidate": 4,
+    "block_count_candidate": 5,
+    "move_speed_candidate": 6,
+    "attack_speed_candidate": 7,
+    "base_attack_time_candidate": 8
   }
 }

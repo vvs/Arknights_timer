@@ -1,6 +1,6 @@
 """Experimental UnitManager membership and plain entity IDs.
 
-Only named version-pinned fields; no protected counters or game actions.
+Only named version-pinned fields; no game writes, integrity changes or game actions.
 Membership refers to the game's collection, not necessarily visible/alive units.
 """
 import hashlib
@@ -27,6 +27,27 @@ def unpack_i(raw):
     return struct.unpack("<i", raw)[0]
 
 
+def decode_obscured_fp(raw):
+    """Interpret a copy of the exact EN value type; never mutate it.
+
+    Uninitialized values, malformed flags and inconsistent active check values
+    remain unavailable rather than being repaired or substituted.
+    """
+    layout = PROFILE["obscured_fp_layout"]
+    if len(raw) != layout["size"] or raw[layout["initialized_offset"]] != 1:
+        return None
+    active = raw[layout["check_active_offset"]]
+    if active not in (0,1):
+        return None
+    key = struct.unpack_from("<Q",raw,layout["key_offset"])[0]
+    hidden = struct.unpack_from("<Q",raw,layout["value_offset"])[0]
+    bits = key ^ hidden
+    if active and bits != struct.unpack_from("<Q",raw,layout["check_value_offset"])[0]:
+        return None
+    signed = bits - (1<<64) if bits & (1<<63) else bits
+    return signed/(1<<32)
+
+
 def batches(io, requests):
     limit = getattr(io, "max_batch", 64)
     return [v for i in range(0, len(requests), limit)
@@ -35,10 +56,11 @@ def batches(io, requests):
 
 def collect(io, controller, slot, static, core_guard_requests, core_guard_values, clock,
             tiles=False, details=False, identity_scope_key=None,
-            stage_requests=(), attributes=False):
+            stage_requests=(), attributes=False, cached_stats=False):
     if details:
         check(isinstance(identity_scope_key,str) and bool(identity_scope_key),"missing_identity_scope")
     check(not attributes or details,"attributes_require_details")
+    check(not cached_stats or attributes,"cached_stats_require_attributes")
     # Candidate fields are deliberately isolated from previously validated core.
     o = {k: v["offset"] for k, v in PROFILE["unit_candidate_fields"].items()}
     started = clock()
@@ -164,6 +186,8 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
         for member,(name,accepted,character_layout) in layouts.items():
             if accepted:
                 requests.append((member+o["entity_id"],8))
+                if cached_stats:
+                    requests.append((member+o["entity_attributes"],8))
                 if details and (character_layout or kind == "enemies"):
                     requests.extend([(member+o["character_created" if character_layout else "enemy_created"],8),
                                      (member+o["entity_respawn_count"],4)])
@@ -188,6 +212,24 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
                     if tile in tile_index:
                         requests.append((tile,8))
         prefetch(requests)
+        cached_arrays = {}
+        if cached_stats:
+            # Follow only the declared attribute object and its declared cache.
+            attrs = {member:ptr(member+o["entity_attributes"])
+                     for member,(_,accepted,_) in layouts.items() if accepted}
+            prefetch([(addr,8) for addr in attrs.values() if addr])
+            valid_attrs = {member:addr for member,addr in attrs.items()
+                           if addr and identity(addr)==("Attributes","Torappu.Battle")}
+            prefetch([(addr+o["attributes_cached"],8) for addr in valid_attrs.values()])
+            arrays = {member:ptr(addr+o["attributes_cached"]) for member,addr in valid_attrs.items()}
+            prefetch([(addr,8) for addr in arrays.values() if addr])
+            valid_arrays = {member:addr for member,addr in arrays.items()
+                            if addr and identity(addr)==("ObscuredFP[]","Torappu")}
+            prefetch([(addr+o["array_length"],8) for addr in valid_arrays.values()])
+            for member,addr in valid_arrays.items():
+                length = unpack_q(remember(addr+o["array_length"],8))
+                if 0 < length <= 64:
+                    cached_arrays[member] = (valid_attrs[member],addr,length)
         for i,member in enumerate(members):
             name,accepted,character_layout = layouts[member]
             item = {"sample_member_index":i,"class_name":name}
@@ -230,6 +272,21 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
                         ("finish_reason_code_candidate","entity_finish_reason",4),
                         ("max_sp_candidate","entity_max_sp",4)):
                         dynamic.append(((member+o[field],size),item,key))
+            if cached_stats:
+                item["sp_candidate"] = None
+                item["cached_attributes"] = {name:None for name in PROFILE["cached_attribute_indices"]}
+                item["cached_attributes_status"] = "unavailable"
+                item["cached_attributes_dirty_mask"] = None
+                if accepted:
+                    size = PROFILE["obscured_fp_layout"]["size"]
+                    dynamic.append(((member+o["entity_sp"],size),item,"sp_candidate"))
+                    if member in cached_arrays:
+                        attr,array,length = cached_arrays[member]
+                        item["cached_attributes_status"] = "candidate_cached"
+                        dynamic.append(((attr+o["attributes_dirty_mask"],8),item,"cached_attributes_dirty_mask"))
+                        for name,index in PROFILE["cached_attribute_indices"].items():
+                            if index < length:
+                                dynamic.append(((array+o["array_items"]+index*size,size),item["cached_attributes"],name))
             if tile_index is not None:
                 item["tile_candidate"] = None
                 if details:
@@ -304,11 +361,30 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
         elif field == "located_candidate":
             if raw in (b"\x00",b"\x01"):
                 item[field] = bool(raw[0])
+        elif field == "cached_attributes_dirty_mask":
+            item[field] = unpack_q(raw)
+        elif field == "sp_candidate" or field in PROFILE["cached_attribute_indices"]:
+            value = decode_obscured_fp(raw)
+            if value is not None and abs(value)<=1000000000 and (field not in ("sp_candidate","max_hp_candidate") or value>=0):
+                item[field] = value
         else:
             value = unpack_i(raw)
             limit = 100000 if field == "max_sp_candidate" else 255
             if 0 <= value <= limit:
                 item[field] = value
+    if cached_stats:
+        for domain in domains.values():
+            for item in domain["entities"]:
+                cache = item["cached_attributes"]
+                mask = item["cached_attributes_dirty_mask"]
+                if mask is not None:
+                    # Do not advertise potentially dirty cache entries as fresh.
+                    for name,index in PROFILE["cached_attribute_indices"].items():
+                        if mask & (1<<index):
+                            cache[name] = None
+                    item["cached_attributes_status"] = ("candidate_cached" if all(v is not None for v in cache.values())
+                                                       else "partial_cached" if any(v is not None for v in cache.values())
+                                                       else "unavailable")
     ended = clock()
     check(0 <= ended-started <= 200,"unit_observation_expired")
     result = {"status":"candidate_observed","scope":"unit_manager_membership",
@@ -319,7 +395,8 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
         result["_stage_confirmation"] = values[len(roots)+len(dynamic):]
     if details:
         result["identity_scope"] = "reader_epoch_object_creation_respawn_candidate"
-        result["attribute_scope"] = "plain_fields_candidate_not_independently_validated"
+        result["attribute_scope"] = ("plain_and_cached_fields_candidate_not_independently_validated" if cached_stats
+                                     else "plain_fields_candidate_not_independently_validated")
     if dimensions is not None:
         result["map_dimensions"] = dimensions
         result["tile_scope"] = "candidate_root_or_current_tile_not_continuous_position"

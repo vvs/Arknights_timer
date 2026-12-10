@@ -1,7 +1,7 @@
 """Bounded read-only EN37.7.41 clock/total-enemy observation, no game actions.
 
 Requires a previously verified process-specific binding; no heap discovery,
-game-memory writes, privilege changes or protected-counter decoding.
+game-memory writes, privilege changes or integrity modifications.
 Optional native transport temporarily deploys a hash-pinned upstream helper.
 """
 import argparse
@@ -284,13 +284,14 @@ def decode_clock(frame_raw, fp_raw, float_raw, delta_raw):
 
 class Reader:
     def __init__(self, io, binding, clock=monotonic_ms, stage_index=None, units=False, unit_tiles=False, unit_details=False,
-                 unit_attributes=False):
+                 unit_attributes=False, cached_stats=False):
         self.io, self.b, self.clock = io, binding, clock
         self.stage_index = stage_index
         self.units = units
         self.unit_tiles = unit_tiles
         self.unit_details = unit_details
         self.unit_attributes = unit_attributes
+        self.cached_stats = cached_stats
         self.klass = int(binding["class_address"], 16)
         self.sf = int(binding["static_fields_address"], 16)
         self.signature = struct.pack("<QQ", *(int(x, 16) for x in binding["metadata_name_pointers"]))
@@ -382,7 +383,7 @@ class Reader:
             try:
                 unit_observation = collect(io,obj,self.slot,self.sf,guards,before,self.clock,tiles=self.unit_tiles,
                                            details=self.unit_details,identity_scope_key=f"{self.session}-{next_generation}",
-                                           stage_requests=fields,attributes=self.unit_attributes)
+                                           stage_requests=fields,attributes=self.unit_attributes,cached_stats=self.cached_stats)
                 confirmed = unit_observation.pop("_stage_confirmation")
                 require(confirmed[0] == confirmed[-1], "unit_stage_frame_changed")
                 uf, ufp, usec, udelta = decode_clock(*confirmed[:4])
@@ -453,6 +454,7 @@ def main():
     p.add_argument("--unit-tiles", action="store_true", help="experimental map-relative unit tiles")
     p.add_argument("--unit-details", action="store_true", help="experimental plain combat fields and identity candidates")
     p.add_argument("--unit-attributes", action="store_true", help="experimental plain location/direction/finish/max-SP fields")
+    p.add_argument("--cached-stats", action="store_true", help="experimental current SP and cached combat stats")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--hz", type=float, default=5)
     a = p.parse_args()
@@ -472,9 +474,10 @@ def main():
         require(not a.unit_tiles or a.units, "unit_tiles_require_units")
         require(not a.unit_details or a.units, "unit_details_require_units")
         require(not a.unit_attributes or a.unit_details, "unit_attributes_require_details")
+        require(not a.cached_stats or a.unit_attributes, "cached_stats_require_attributes")
         reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index,
                         units=a.units, unit_tiles=a.unit_tiles, unit_details=a.unit_details,
-                        unit_attributes=a.unit_attributes)
+                        unit_attributes=a.unit_attributes, cached_stats=a.cached_stats)
         for i in range(a.samples):
             start = time.monotonic()
             row = reader.sample()

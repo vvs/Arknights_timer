@@ -2,7 +2,7 @@
 
 **Status:** experimental, observation-only, tested on the user's existing
 MuMu Global Android 37.7.41 ARM64 process. No game input, memory writes,
-persistent helper installation, privilege changes, protected-counter decoding, or MAA
+persistent helper installation, privilege changes, integrity modifications, or MAA
 integration. Local device owner authorized the read-only access. Publisher
 permission and account risk remain unresolved.
 
@@ -285,3 +285,45 @@ and candidate HP not independently verified. An attempted screenshot
 bracket immediately afterward encountered no_active_battle in all ten
 attempts; no paired screenshot or visual verification obtained.
 Six new regression tests,179 combined PASS.
+
+## Optional read-only current SP and cached combat attributes
+
+The user explicitly requested completeness of ordinary gameplay information,
+including the encoded numeric values displayed or represented by the game.
+This extends the earlier plain-only scope for unit SP and named cached
+attributes. It does not change the helper or any game state, integrity
+mechanism, account/security data, or network traffic. The existing native
+helper opens process memory O_RDONLY.
+
+Exact local Global37.7.41 metadata and ARM64 ELF inspection confirmed
+Entity.m_sp is Torappu.ObscuredFP; Entity.m_attributes is
+Torappu.Battle.Attributes; Attributes.m_cachedData is ObscuredFP[];
+the value type wraps CodeStage.AntiCheat.ObscuredTypes.ObscuredLong.
+Its extracted value-type fields (after subtracting the boxed object header)
+and the 40-byte inline field span agree with the upstream representation.
+The exact EN AttributeType enum confirms the nine selected indices.
+No generic field/address API or write capability is added.
+
+Use the explicit `--cached-stats` option with `--units --unit-details
+--unit-attributes` (and optionally `--unit-tiles`). The additional fields
+are collected in the final guarded frame. The cached attribute object and
+array identity, length and binding are checked. Uninitialized, malformed
+or inconsistent active check values remain unavailable; no repair or
+substitution is attempted. The host publishes only interpreted candidates,
+never encoded payloads or keys. A set cache-dirty bit conservatively
+suppresses the corresponding selected attribute (bit/index correspondence
+is the upstream layout assumption, not independently validated). The
+status distinguishes complete, partial and unavailable cached candidates.
+These fields are experimental, not externally verified or authoritative.
+The default reader remains unchanged unless the optional fields are enabled.
+
+Live Vintage Transport (resource Obt/Roguelike/RO1/level_rogue1_3-3):
+120/120 core,111/120 detailed accepted (92.5%),111/111 same-frame
+alignment,5 binding and4 frame rejections. Median full125ms, p95 141ms.
+Across accepted samples,1270 member occurrences (369 friendly,901 enemy)
+all yielded SP and maximum HP candidates within current/max bounds.
+1267 complete and3 partial cached attribute records; the latter had a
+set dirty bit for ATK. 20 distinct identity candidates,3 with changing
+SP. Fang SP0?24/25; Wang SP0?50/50. Example frame384: Fang HP1347/1431,
+SP17/25, ATK354 DEF356 RES5; Wang HP1704/1704 SP41/50 ATK804 DEF183 RES5.
+No independent visual comparison in this run.
