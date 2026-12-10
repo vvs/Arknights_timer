@@ -590,3 +590,14 @@ another real shutdown with separately prepared permissions on the new boot.
 The known leftover directory was verified against the pinned helper digest
 and removed after the explicitly configured environment was prepared;
 ordinary fresh startup then passed again with no remaining resources.
+
+The deferred-cleanup live retest entered pending cleanup correctly but reached
+its original 45-second deadline before external root preparation completed.
+Final cleanup succeeded, with no residual directory or forward and no stale
+battlefield publication. For an explicitly extended managed restart test,
+--cleanup-wait 120 allows bounded deferred cleanup for two minutes and raises
+the nominal overall polling allowance to at most 180 seconds (still at most
+300 samples). The default 45-second cleanup and 60-second polling allowance
+remain unchanged. Individual native helper timeouts remain 90 seconds; a
+helper timeout or unconfirmed cleanup is not overridden by the extended
+host-side budget. External preparation is still separate.

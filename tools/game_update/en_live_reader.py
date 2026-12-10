@@ -580,6 +580,8 @@ def main():
     p.add_argument("--managed", action="store_true", help="bounded connection recovery")
     p.add_argument("--recover-adb", action="store_true",
                    help="reconnect only the explicit loopback TCP endpoint; never change permissions")
+    p.add_argument("--cleanup-wait", type=int, default=45,
+                   help="deferred cleanup budget in seconds (managed ADB recovery only, max 120)")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--hz", type=float, default=5)
     a = p.parse_args()
@@ -593,9 +595,15 @@ def main():
                  and a.managed and a.memsrv and a.lifecycle)
                 or (not a.discover_binding and a.binding and a.sha256),
                 "binding_mode_invalid")
-        if a.memsrv:
-            require(a.samples / a.hz <= 60, "native_session_limit")
         require(not a.recover_adb or a.managed, "adb_recovery_requires_managed")
+        require(0 <= a.cleanup_wait <= 120, "invalid_cleanup_budget")
+        require(a.cleanup_wait == 45 or (a.managed and a.recover_adb),
+                "cleanup_budget_requires_managed_recovery")
+        if a.memsrv:
+            # Explicitly extended managed restart tests may outlast one helper.
+            # Each individual native helper retains its existing device timeout.
+            limit = 180 if a.managed and a.recover_adb and a.cleanup_wait > 45 else 60
+            require(a.samples / a.hz <= limit, "native_session_limit")
         def recovery_preflight():
             if a.recover_adb:
                 from tools.game_update.en_adb_transport import ensure_transport
@@ -623,7 +631,7 @@ def main():
             from tools.game_update.en_connection import ConnectionSupervisor
             io = ConnectionSupervisor(transport_factory, binding_provider, reader_factory,
                                       readiness_wait=45 if a.discover_binding else 0,
-                                      cleanup_wait=45 if a.recover_adb else 0,
+                                      cleanup_wait=a.cleanup_wait if a.recover_adb else 0,
                                       cleanup_preflight=recovery_preflight if a.recover_adb else None)
             reader = io
         else:

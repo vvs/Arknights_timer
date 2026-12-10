@@ -230,3 +230,31 @@ class SupervisorTests(unittest.TestCase):
         self.assertIs(self.s.io,original)
         self.assertEqual(original.closed,1)
         self.assertEqual(len(self.transports),1)
+
+    def test_long_cleanup_budget_recovers_after_original_deadline(self):
+        self.s.cleanup_wait=120
+        self.s.sample()
+        original=self.transports[0]
+        original.fail_cleanup=True
+        self.readers[0].reason="adb_failed"
+        self.assertEqual(self.s.sample()["reason"],"connection_cleanup_pending")
+        self.now=60
+        self.assertEqual(self.s.sample()["reason"],"connection_cleanup_pending")
+        self.assertEqual(len(self.transports),1)
+        original.fail_cleanup=False
+        self.now=62
+        self.assert_unavailable(self.s.sample())
+        self.now=63
+        self.binding=2
+        self.assertEqual(self.s.sample()["status"],"observed")
+        self.assertEqual(len(self.transports),2)
+
+    def test_long_cleanup_budget_remains_finite(self):
+        self.s.cleanup_wait=120
+        self.s.sample()
+        self.transports[0].fail_cleanup=True
+        self.readers[0].reason="adb_failed"
+        self.s.sample()
+        self.now=120
+        self.assertEqual(self.s.sample()["reason"],"connection_cleanup_failed")
+        self.assertEqual(len(self.transports),1)

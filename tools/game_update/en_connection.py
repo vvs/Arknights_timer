@@ -55,7 +55,7 @@ class ConnectionSupervisor:
         self.timestamp = timestamp
         if type(readiness_wait) is not int or not 0 <= readiness_wait <= 45:
             raise ValueError("invalid_readiness_budget")
-        if type(cleanup_wait) is not int or not 0 <= cleanup_wait <= 45:
+        if type(cleanup_wait) is not int or not 0 <= cleanup_wait <= 120:
             raise ValueError("invalid_cleanup_budget")
         self.cleanup_wait = cleanup_wait
         self.cleanup_preflight = cleanup_preflight
