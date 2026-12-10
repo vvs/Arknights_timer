@@ -55,11 +55,17 @@ def collect(io, controller, scheduler, static, guards, expected, clock):
         return n
     side=integer(controller+o["player_side"])
     check(0<=side<=16,"counter_side_invalid")
-    def side_entry(table,kind):
+    def side_entry(table,kind,allow_empty=False):
         identity(table,"ListDict`2","Torappu")
         items,n,version=struct.unpack("<Qii",remember(table+16,16))
         cap=array(items,"KeyValuePair`2[]","System.Collections.Generic",4096)
-        check(0<n<=16 and n<=cap,"counter_table_size")
+        check(0<=n<=16 and n<=cap,"counter_table_size")
+        if n==0:
+            check(allow_empty and kind=="plain","counter_table_size")
+            # An initialized, guarded empty active-character count table
+            # contains no active characters on any side. This narrow
+            # candidate is distinct from an absent key in a nonempty table.
+            return None
         stride={"pointer":16,"obscured":24,"plain":8}[kind]
         keys=[integer(items+32+i*stride) for i in range(n)]
         check(len(set(keys))==len(keys) and side in keys,"counter_side_missing")
@@ -71,11 +77,18 @@ def collect(io, controller, scheduler, static, guards, expected, clock):
         return remember(addr+OFFSET["string_data"],n*2).decode("utf-16-le")
     requests={}
     errors={}
+    empty_active_count=False
     def bind(name,fn):
         # A missing optional source must not discard other counter sources.
+        nonlocal empty_active_count
         previous = dict(roots)
         try:
-            requests[name]=fn()
+            request=fn()
+            if request is None:
+                check(name=="occupied_slots","counter_source_unavailable")
+                empty_active_count=True
+            else:
+                requests[name]=request
         except (ValueError,KeyError,IndexError,struct.error,RuntimeError) as exc:
             roots.clear()
             roots.update(previous)
@@ -93,7 +106,8 @@ def collect(io, controller, scheduler, static, guards, expected, clock):
     def active_count():
         manager=ptr(controller+o["unit_manager"])
         identity(manager,"UnitManager","Torappu.Battle")
-        return (side_entry(ptr(manager+o["active_count_table"]),"plain"),4,"plain")
+        entry=side_entry(ptr(manager+o["active_count_table"]),"plain",allow_empty=True)
+        return None if entry is None else (entry,4,"plain")
     bind("occupied_slots",active_count)
     for name in ("finished","killed","valid_finished","valid_killed","valid_missed"):
         requests[name]=(scheduler+o[name],20,"encoded")
@@ -133,10 +147,15 @@ def collect(io, controller, scheduler, static, guards, expected, clock):
             result[name]={"state":"candidate","value":v}
         else:
             result[name]={"state":"unavailable","reason":"counter_invalid_value"}
+    if empty_active_count:
+        result["occupied_slots"]={"state":"candidate","value":0,
+                                  "scope":"guarded_empty_active_count_table"}
     limit=result["deployment_limit"].get("value")
     occupied=result["occupied_slots"].get("value")
     if limit is not None and occupied is not None and 0<=occupied<=limit:
-        result["available_slots"]={"state":"candidate","value":limit-occupied,"scope":"limit_minus_active_count_unverified"}
+        scope=("limit_minus_guarded_empty_active_count_table" if empty_active_count
+               else "limit_minus_active_count_unverified")
+        result["available_slots"]={"state":"candidate","value":limit-occupied,"scope":scope}
     ended=clock()
     check(0<=ended-started<=200,"counter_sample_expired")
     return {"status":"candidate_observed","frame":struct.unpack("<I",raw[0])[0],

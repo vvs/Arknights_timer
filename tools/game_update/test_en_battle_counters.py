@@ -145,3 +145,47 @@ class CounterTests(unittest.TestCase):
         f=Fixture()
         f.max_batch=1
         with self.assertRaisesRegex(CounterError,"counter_batch_limit"):f.sample()
+
+    def active_count_table(self,f):
+        um=struct.unpack("<Q",f.data[f.bc+f.o["unit_manager"],8])[0]
+        table=struct.unpack("<Q",f.data[um+f.o["active_count_table"],8])[0]
+        items=struct.unpack_from("<Q",f.data[table+16,16])[0]
+        return table,items
+
+    def test_initialized_empty_active_count_table(self):
+        f=Fixture()
+        table,items=self.active_count_table(f)
+        f.data[table+16,16]=struct.pack("<Qii",items,0,0)
+        x=f.sample()["fields"]
+        self.assertEqual(x["occupied_slots"],{"state":"candidate","value":0,
+                                             "scope":"guarded_empty_active_count_table"})
+        self.assertEqual(x["available_slots"]["value"],7)
+        self.assertEqual(x["available_slots"]["scope"],"limit_minus_guarded_empty_active_count_table")
+
+    def test_missing_side_in_nonempty_table_not_zero(self):
+        f=Fixture()
+        table,items=self.active_count_table(f)
+        f.data[table+16,16]=struct.pack("<Qii",items,1,0)
+        x=f.sample()["fields"]
+        self.assertEqual(x["occupied_slots"]["state"],"unavailable")
+        self.assertEqual(x["occupied_slots"]["reason"],"counter_side_missing")
+        self.assertEqual(x["available_slots"]["state"],"unavailable")
+
+    def test_empty_active_count_table_guard_must_stay_stable(self):
+        f=Fixture()
+        table,items=self.active_count_table(f)
+        f.data[table+16,16]=struct.pack("<Qii",items,0,0)
+        def mutate(req,out):
+            if (table+16,16) in req:
+                out[req.index((table+16,16))]=struct.pack("<Qii",items,1,1)
+        f.mutate=mutate
+        with self.assertRaisesRegex(CounterError,"counter_binding_changed"):
+            f.sample()
+
+    def test_malformed_empty_table_does_not_imply_zero(self):
+        f=Fixture()
+        table,items=self.active_count_table(f)
+        f.data[table+16,16]=struct.pack("<Qii",items,-1,0)
+        self.assertEqual(f.sample()["fields"]["occupied_slots"]["state"],"unavailable")
+        f.data[table+16,16]=struct.pack("<Qii",0,0,0)
+        self.assertEqual(f.sample()["fields"]["occupied_slots"]["state"],"unavailable")

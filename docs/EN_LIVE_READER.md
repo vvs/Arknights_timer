@@ -601,3 +601,30 @@ the nominal overall polling allowance to at most 180 seconds (still at most
 remain unchanged. Individual native helper timeouts remain 90 seconds; a
 helper timeout or unconfirmed cleanup is not overridden by the extended
 host-side budget. External preparation is still separate.
+
+
+### P6-I4: independent paused HUD accuracy and empty active-count table
+
+The first same-frame paired screenshot after reboot was a paused OF-5
+battle at logical frame76 with no deployed units or visible enemies.
+Three observations before and three after the screenshot agreed on the
+same battle/frame: DP12, lives3, enemy total35, progress0, deployment limit8
+and empty ally/enemy memberships. The independently viewed HUD showed
+DP12, lives3, progress0/35, Unit Limit8. The initial counter implementation
+withheld occupied/available slots because the initialized active-count
+table was empty. Empty is not malformed: after exact table/array identity,
+capacity and frame/binding checks, accept zero occupied as a scoped
+candidate only for an entirely empty active-count table. A missing side
+in a nonempty table, null or malformed array, and changed table remain
+unavailable. The same paused frame was recaptured after the fix; all six
+observations now gave occupied0/available8. Screenshot bytes were identical
+to the pre-fix reference. This independently supports the narrow empty
+case, not arbitrary absent entries or general deployment eligibility.
+
+Historical moving HUD comparison on RO1 level_rogue1_4-3 remains bracket
+evidence: progress12/27, lives11 and available0 stable, DP13 to14 and
+Stone stock7 to6 across the 656ms screenshot request. The actual image
+shows DP14 and Stone card x7; endpoint agreement is not a same-frame
+confirmation. Populated unit identity/tile/HP/SP accuracy still needs a
+time-aligned visible reference. Membership is not proof of visibility.
+No account data changes or gameplay inputs were made.
