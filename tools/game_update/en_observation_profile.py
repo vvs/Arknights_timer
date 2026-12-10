@@ -1,0 +1,58 @@
+"""Pinned build profile and exact static stage reference lookup."""
+import hashlib
+import json
+from pathlib import Path
+import re
+from types import MappingProxyType
+
+PROFILE_PATH = Path(__file__).with_name("profiles") / "en-37.7.41-observation.json"
+FIELD_NAMES = {
+    "class_identity", "class_parent", "class_static", "object_native",
+    "controller_scheduler", "controller_state", "controller_level_resource",
+    "scheduler_controller", "scheduler_total", "clock_frame", "clock_fixed",
+    "clock_float", "clock_delta", "string_length", "string_data",
+}
+
+
+def load_profile(path=PROFILE_PATH):
+    raw = Path(path).read_bytes()
+    data = json.loads(raw)
+    if data["schema"] != 1 or data["package"] != "com.YoStarEN.Arknights":
+        raise ValueError("unsupported profile")
+    if set(data["fields"]) != FIELD_NAMES:
+        raise ValueError("missing or unexpected field definitions")
+    for field in data["fields"].values():
+        if (type(field["offset"]) is not int or not 0 <= field["offset"] <= 4096
+                or field["evidence"] not in ("runtime_checked", "extracted_runtime_checked")):
+            raise ValueError("unsupported field definition")
+    return data, hashlib.sha256(raw).hexdigest()
+
+
+PROFILE, PROFILE_DIGEST = load_profile()
+OFFSET = MappingProxyType({k: v["offset"] for k, v in PROFILE["fields"].items()})
+
+
+def valid_resource(value):
+    return (isinstance(value, str) and 1 <= len(value) <= 96
+            and re.fullmatch(r"[A-Za-z0-9_./-]+", value) is not None
+            and all(part not in ("", ".", "..") for part in value.split("/")))
+
+
+def load_stage_index(path):
+    raw = Path(path).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != PROFILE["stage_table"]["sha256"]:
+        raise ValueError("stage table digest mismatch")
+    return make_stage_index(json.loads(raw)["stages"])
+
+
+def make_stage_index(stages):
+    index = {}
+    for key, record in stages.items():
+        resource = record.get("levelId")
+        if valid_resource(resource) and record.get("stageId") == key:
+            index.setdefault(resource, []).append({
+                "stage_id": key, "code": record.get("code"),
+                "name": record.get("name"),
+            })
+    # Never select an arbitrary variant when resource ID is shared.
+    return {key: values[0] for key, values in index.items() if len(values) == 1}

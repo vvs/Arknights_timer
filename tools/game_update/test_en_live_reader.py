@@ -10,6 +10,9 @@ from tools.game_update.en_live_reader import (
     decode_clock, load_binding,
 )
 
+from tools.game_update.en_observation_profile import (
+    PROFILE, PROFILE_DIGEST, load_profile, load_stage_index, make_stage_index, valid_resource,
+)
 
 def q(v):
     return struct.pack("<Q", v)
@@ -273,6 +276,94 @@ class NativeTransportTests(unittest.TestCase):
         io.close()
         with self.assertRaisesRegex(Unavailable,"native_channel_closed"):
             io.read_many([(0x1000,4)])
+
+class ProfileAndStageTests(unittest.TestCase):
+    def setUp(self):
+        self.io = FixtureIO()
+        self.resource = "Activities/ACT3D0/level_act3d0_03"
+        self.ref = {"stage_id": "a003_03", "code": "OF-3", "name": "Race Walking"}
+        self.index = make_stage_index({"a003_03": {
+            "stageId": "a003_03", "code": "OF-3", "name": "Race Walking",
+            "levelId": self.resource,
+        }})
+        self.set_resource(self.resource)
+
+    def set_resource(self, value):
+        raw = value.encode("utf-16-le")
+        self.io.blocks[0x7000+0x2c0,8] = q(0xd000)
+        self.io.blocks[0xd000,8] = q(0xe000)
+        self.io.classes[0xe000] = ("String", "System")
+        self.io.blocks[0xd000+0x10,4] = i(len(value))
+        self.io.blocks[0xd000+0x14,len(raw)] = raw
+
+    def reader(self):
+        return Reader(self.io,self.io.b,Clock(),stage_index=self.index)
+
+    def test_exact_live_resource_static_reference(self):
+        row = self.reader().sample()
+        self.assertEqual(row["status"],"observed")
+        self.assertEqual(row["stage"]["level_resource_id"]["value"],self.resource)
+        self.assertEqual(row["stage_reference"],self.ref)
+        self.assertEqual(row["profile_sha256"],PROFILE_DIGEST)
+        self.assertNotIn("stage_id",row["stage"])
+
+    def test_unknown_resource_does_not_invent_static_reference(self):
+        self.set_resource("Activities/UNKNOWN/level_unknown")
+        row = self.reader().sample()
+        self.assertEqual(row["status"],"observed")
+        self.assertIn("level_resource_id",row["stage"])
+        self.assertNotIn("stage_reference",row)
+
+    def test_ambiguous_resource_not_resolved(self):
+        index = make_stage_index({
+            "a": {"stageId":"a","levelId":self.resource},
+            "b": {"stageId":"b","levelId":self.resource},
+        })
+        self.assertEqual(index,{})
+
+    def test_invalid_resource_not_published(self):
+        for value in ("../stage", "a//b", "a b", "a/./b", "a/../b", "/a", "a/"):
+            with self.subTest(value=value):
+                self.assertFalse(valid_resource(value))
+                self.set_resource(value)
+                row = self.reader().sample()
+                self.assertEqual(row["status"],"observed")
+                self.assertNotIn("level_resource_id",row["stage"])
+
+    def test_changed_resource_guard_rejects_sample(self):
+        def change(req,out):
+            idx = [j for j,x in enumerate(req) if x == (0x7000+0x2c0,8)]
+            out[idx[-1]] = q(0xffff)
+        self.io.mutate = change
+        row = self.reader().sample()
+        self.assertEqual(row["reason"],"binding_changed")
+        self.assertEqual(row["stage"],{})
+
+    def test_stage_table_digest_mismatch(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)/"table.json"
+            p.write_text('{"stages":{}}',encoding="utf-8")
+            with self.assertRaisesRegex(ValueError,"stage table digest mismatch"):
+                load_stage_index(p)
+
+    def test_profile_missing_field_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)/"profile.json"
+            profile = json.loads(json.dumps(PROFILE))
+            del profile["fields"]["clock_frame"]
+            p.write_text(json.dumps(profile),encoding="utf-8")
+            with self.assertRaisesRegex(ValueError,"missing or unexpected"):
+                load_profile(p)
+
+    def test_profile_unvalidated_field_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)/"profile.json"
+            profile = json.loads(json.dumps(PROFILE))
+            profile["fields"]["clock_frame"]["evidence"] = "guess"
+            p.write_text(json.dumps(profile),encoding="utf-8")
+            with self.assertRaisesRegex(ValueError,"unsupported field"):
+                load_profile(p)
+
 
 if __name__ == "__main__":
     unittest.main()

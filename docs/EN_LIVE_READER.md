@@ -76,5 +76,30 @@ fails closed; no automatic reconnect or fallback within a session.
 This is still the same experimental observation reader. Validation and
 publication remain on the host. Native transaction plans and device-side
 sampling loops are not implemented here. Automatic restart rediscovery,
-full scene lifecycle, moving-battle acceptance, metadata externalization and
-entity support remain open. No claim of publisher approval or full EN support.
+full scene lifecycle, moving-battle acceptance, entity support remain open; the versioned profile is described below. No claim of publisher approval or full EN support.
+
+## Version-specific observation profile and stage identity
+
+The bundled `tools/game_update/profiles/en-37.7.41-observation.json`
+contains the verified APK/build identity, metadata and stage-table
+fingerprints, field offsets, wire types and evidence labels for the narrow
+live reader. No process-specific address is stored in this profile. It is
+reviewed repository configuration, not an arbitrary external read-plan
+interface. A changed profile requires review and revalidation; its digest
+is included in observed output. The native helper remains unchanged.
+
+To add live stage resource identification and optional static resolution,
+pass `--stage-table <pinned-EN-stage_table.json>` with either transport.
+The table is the separately pinned community EN game-data snapshot from
+ArknightsAssets/ArknightsGamedata, not the APK's own serialized stage table.
+The reader validates the live string object, exact resource string and
+before/after guards. It publishes the resource string as a live field,
+and stage ID, code and name as separate static reference data only when
+the exact resource has a unique table match. Ambiguous or absent matches
+never choose an arbitrary variant. No map data, enemy wave schedules,
+or live entity collections are added in this slice.
+
+The actual paused OF-3 ("Race Walking") session yielded 30/30 samples with
+the exact resource and unique stage-table match at 9.874 Hz, median full
+sample duration 62 ms, p95 observation age bound 32 ms. Active battle
+sampling and automatic process/battle lifecycle remain unverified.

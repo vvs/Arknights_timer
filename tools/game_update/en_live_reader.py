@@ -17,14 +17,15 @@ import subprocess
 import time
 import uuid
 
-PACKAGE = "com.YoStarEN.Arknights"
-VERSION = "37.7.41"
-VERSION_CODE = 2000194
-APK_HASHES = {
-    "base.apk": "7725c2dc5ff92bb3fa2408e2f4ac7e2703605ce1fba4b5dabc35876ce55fcc21",
-    "split_config.arm64_v8a.apk": "6ca5f492c27a5f0ab8ecef517e8b79cbbb3c184ff6c8a97976396c7540e34ebc",
-}
-META_HASH = "3fd3cfbe2a0e31b6af567dad043c3147807b2248ca9287e937aa4a8d436512db"
+from tools.game_update.en_observation_profile import (
+    PROFILE, PROFILE_DIGEST, OFFSET, valid_resource, load_stage_index,
+)
+
+PACKAGE = PROFILE["package"]
+VERSION = PROFILE["version"]
+VERSION_CODE = PROFILE["version_code"]
+APK_HASHES = PROFILE["apk_hashes"]
+META_HASH = PROFILE["metadata_sha256"]
 
 
 class Unavailable(RuntimeError):
@@ -67,9 +68,9 @@ class AdbReadOnly:
 
     def verify_build(self):
         info = self.text("shell", "dumpsys", "package", PACKAGE)
-        require(re.search(r"^\s*versionName=37\.7\.41\s*$", info, re.M)
-                and re.search(r"^\s*versionCode=2000194\b", info, re.M)
-                and re.search(r"^\s*primaryCpuAbi=arm64-v8a\s*$", info, re.M),
+        require(re.search(r"^\s*versionName=" + re.escape(VERSION) + r"\s*$", info, re.M)
+                and re.search(r"^\s*versionCode=" + str(VERSION_CODE) + r"\b", info, re.M)
+                and re.search(r"^\s*primaryCpuAbi=" + re.escape(PROFILE["abi"]) + r"\s*$", info, re.M),
                 "build_mismatch")
         files = {}
         for line in self.text("shell", "pm", "path", PACKAGE).splitlines():
@@ -133,7 +134,7 @@ class AdbReadOnly:
         return struct.unpack("<Q", self.read(addr, 8))[0]
 
     def class_identity(self, klass):
-        name, ns = struct.unpack("<QQ", self.read(klass + 16, 16))
+        name, ns = struct.unpack("<QQ", self.read(klass + OFFSET["class_identity"], 16))
         return tuple(self.read(p, 96).split(b"\0", 1)[0].decode("ascii") for p in (name, ns))
 
 
@@ -269,8 +270,9 @@ def decode_clock(frame_raw, fp_raw, float_raw, delta_raw):
 
 
 class Reader:
-    def __init__(self, io, binding, clock=monotonic_ms):
+    def __init__(self, io, binding, clock=monotonic_ms, stage_index=None):
         self.io, self.b, self.clock = io, binding, clock
+        self.stage_index = stage_index
         self.klass = int(binding["class_address"], 16)
         self.sf = int(binding["static_fields_address"], 16)
         self.signature = struct.pack("<QQ", *(int(x, 16) for x in binding["metadata_name_pointers"]))
@@ -282,10 +284,10 @@ class Reader:
         self.io.bind(binding["process"])
         require(self.io.class_identity(self.klass) == ("BattleController", "Torappu.Battle"),
                 "class_identity_mismatch")
-        self.parent = self.io.ptr(self.klass + 0x58)
+        self.parent = self.io.ptr(self.klass + OFFSET["class_parent"])
         require(self.io.class_identity(self.parent) == ("SingletonMonoBehaviour`1", "Torappu"),
                 "parent_identity_mismatch")
-        self.slot = self.io.ptr(self.parent + 0xb8)
+        self.slot = self.io.ptr(self.parent + OFFSET["class_static"])
 
     def sample(self):
         self.sequence += 1
@@ -309,19 +311,30 @@ class Reader:
         require(io.identity() == self.b["process"], "process_identity_changed")
         obj = io.ptr(self.slot)
         require(obj != 0, "no_active_battle")
-        sched = io.ptr(obj + 0x30)
+        sched = io.ptr(obj + OFFSET["controller_scheduler"])
         if self.scheduler_binding is None or self.scheduler_binding[:2] != (obj, sched):
             sklass = io.ptr(sched)
             require(io.class_identity(sklass) == ("Scheduler", "Torappu.Battle"),
                     "scheduler_identity_mismatch")
-            self.scheduler_binding = (obj, sched, sklass, io.read(sklass+16,16))
+            self.scheduler_binding = (obj, sched, sklass, io.read(sklass+OFFSET["class_identity"],16))
         _, _, sklass, scheduler_signature = self.scheduler_binding
-        guards = [(self.klass+16,16), (self.klass+0xb8,8), (self.klass+0x58,8),
-                  (self.parent+0xb8,8), (self.slot,8), (obj,8), (obj+0x10,8),
-                  (obj+0x30,8), (obj+0x214,4), (sched+0x130,8),
-                  (sched,8), (sklass+16,16)]
-        fields = [(self.sf+0x14,4), (self.sf+0x18,8), (self.sf+0x28,4),
-                  (self.sf+0x48,8), (sched+0x128,4), (self.sf+0x14,4)]
+        o = OFFSET
+        guards = [(self.klass+o["class_identity"],16), (self.klass+o["class_static"],8),
+                  (self.klass+o["class_parent"],8), (self.parent+o["class_static"],8),
+                  (self.slot,8), (obj,8), (obj+o["object_native"],8),
+                  (obj+o["controller_scheduler"],8), (obj+o["controller_state"],4),
+                  (sched+o["scheduler_controller"],8), (sched,8),
+                  (sklass+o["class_identity"],16)]
+        fields = [(self.sf+o["clock_frame"],4), (self.sf+o["clock_fixed"],8),
+                  (self.sf+o["clock_float"],4), (self.sf+o["clock_delta"],8),
+                  (sched+o["scheduler_total"],4), (self.sf+o["clock_frame"],4)]
+        level = None
+        if self.stage_index is not None:
+            level = self._level_binding(obj)
+            if level is not None:
+                addr, klass, size, raw = level
+                guards += [(obj+o["controller_level_resource"],8), (addr,8),
+                           (addr+o["string_length"],4), (addr+o["string_data"],size*2)]
         sampled = self.clock()
         blocks = io.read_many(guards + fields + guards)
         n = len(guards)
@@ -333,6 +346,12 @@ class Reader:
                 and q(6) != 0 and q(7) == sched and q(9) == obj
                 and q(10) == sklass and before[11] == scheduler_signature
                 and struct.unpack("<i", before[8])[0] == 2, "not_verified_playing")
+        resource = None
+        if level is not None:
+            addr, klass, size, raw = level
+            require(before[12:] == [struct.pack("<Q", addr), struct.pack("<Q", klass),
+                                    struct.pack("<i", size), raw], "stage_binding_changed")
+            resource = raw.decode("utf-16-le")
         require(data[0] == data[-1], "frame_changed_during_read")
         frame, fp, sec, delta = decode_clock(*data[:4])
         total = struct.unpack("<i", data[4])[0]
@@ -348,8 +367,8 @@ class Reader:
         # Timestamp conservatively at read start; no cross-process clock inference.
         def current(v):
             return {"state": "current", "value": v, "sampled_ms": sampled}
-        return {"version": 1, "source": "en37.7.41-readonly-experimental",
-                "reader_session_id": self.session,
+        result = {"version": 1, "source": "en37.7.41-readonly-experimental",
+                "profile_sha256": PROFILE_DIGEST, "reader_session_id": self.session,
                 "sequence": self.sequence, "captured_ms": captured,
                 "battle_id": f"{self.session}-{self.generation}", "status": "observed",
                 "battle_identity_scope": "reader_local_epoch",
@@ -359,6 +378,26 @@ class Reader:
                           "total_enemies": current(total)},
                 "collections": {},
                 "clock_diagnostics": {"float_seconds": sec, "delta_seconds": delta}}
+        if resource is not None:
+            result["stage"]["level_resource_id"] = current(resource)
+            reference = self.stage_index.get(resource)
+            if reference is not None:
+                result["stage_reference"] = dict(reference)
+        return result
+
+    def _level_binding(self, obj):
+        io, o = self.io, OFFSET
+        addr = io.ptr(obj+o["controller_level_resource"])
+        if not addr:
+            return None
+        klass = io.ptr(addr)
+        if io.class_identity(klass) != ("String", "System"):
+            return None
+        size = struct.unpack("<i", io.read(addr+o["string_length"],4))[0]
+        if not 1 <= size <= 96:
+            return None
+        raw = io.read(addr+o["string_data"],size*2)
+        return (addr,klass,size,raw) if valid_resource(raw.decode("utf-16-le")) else None
 
 
 def main():
@@ -369,6 +408,7 @@ def main():
     p.add_argument("--sha256", required=True)
     p.add_argument("--memsrv", help="source-built native helper binary")
     p.add_argument("--memsrv-sha256", help="independently pinned helper digest")
+    p.add_argument("--stage-table", help="pinned EN stage table for resource resolution")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--hz", type=float, default=5)
     a = p.parse_args()
@@ -383,7 +423,8 @@ def main():
             io = MemsrvReadOnly(a.adb, a.serial, a.memsrv, a.memsrv_sha256)
         else:
             io = AdbReadOnly(a.adb, a.serial)
-        reader = Reader(io, load_binding(a.binding, a.sha256))
+        stage_index = load_stage_index(a.stage_table) if a.stage_table else None
+        reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index)
         for i in range(a.samples):
             start = time.monotonic()
             row = reader.sample()

@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "package": "com.YoStarEN.Arknights",
+  "version": "37.7.41",
+  "version_code": 2000194,
+  "abi": "arm64-v8a",
+  "apk_hashes": {
+    "base.apk": "7725c2dc5ff92bb3fa2408e2f4ac7e2703605ce1fba4b5dabc35876ce55fcc21",
+    "split_config.arm64_v8a.apk": "6ca5f492c27a5f0ab8ecef517e8b79cbbb3c184ff6c8a97976396c7540e34ebc"
+  },
+  "metadata_sha256": "3fd3cfbe2a0e31b6af567dad043c3147807b2248ca9287e937aa4a8d436512db",
+  "stage_table": {
+    "repository": "ArknightsAssets/ArknightsGamedata",
+    "revision": "355fef0592b6e2ff48eb8022a695e12fd91eaab1",
+    "region": "en",
+    "sha256": "0de4d474ca386e3373ee004eeedc781f89ebb827f92d82bd75e45cd3606f8a83"
+  },
+  "fields": {
+    "class_identity": {
+      "offset": 16,
+      "encoding": "pointer_pair",
+      "evidence": "runtime_checked"
+    },
+    "class_parent": {
+      "offset": 88,
+      "encoding": "pointer",
+      "evidence": "runtime_checked"
+    },
+    "class_static": {
+      "offset": 184,
+      "encoding": "pointer",
+      "evidence": "runtime_checked"
+    },
+    "object_native": {
+      "offset": 16,
+      "encoding": "pointer",
+      "evidence": "runtime_checked"
+    },
+    "controller_scheduler": {
+      "offset": 48,
+      "encoding": "pointer",
+      "evidence": "extracted_runtime_checked"
+    },
+    "controller_state": {
+      "offset": 532,
+      "encoding": "i32",
+      "evidence": "extracted_runtime_checked"
+    },
+    "controller_level_resource": {
+      "offset": 704,
+      "encoding": "pointer",
+      "evidence": "extracted_runtime_checked"
+    },
+    "scheduler_controller": {
+      "offset": 304,
+      "encoding": "pointer",
+      "evidence": "extracted_runtime_checked"
+    },
+    "scheduler_total": {
+      "offset": 296,
+      "encoding": "i32",
+      "evidence": "extracted_runtime_checked"
+    },
+    "clock_frame": {
+      "offset": 20,
+      "encoding": "u32",
+      "evidence": "extracted_runtime_checked"
+    },
+    "clock_fixed": {
+      "offset": 24,
+      "encoding": "q32.32",
+      "evidence": "extracted_runtime_checked"
+    },
+    "clock_float": {
+      "offset": 40,
+      "encoding": "f32",
+      "evidence": "extracted_runtime_checked"
+    },
+    "clock_delta": {
+      "offset": 72,
+      "encoding": "q32.32",
+      "evidence": "extracted_runtime_checked"
+    },
+    "string_length": {
+      "offset": 16,
+      "encoding": "i32",
+      "evidence": "runtime_checked"
+    },
+    "string_data": {
+      "offset": 20,
+      "encoding": "utf16le",
+      "evidence": "runtime_checked"
+    }
+  },
+  "limitations": [
+    "Only named fields in this profile are enabled.",
+    "Runtime checked means observed in current EN build, not full semantic or lifecycle validation.",
+    "No protected counter fields, RNG, network data or unverified entity fields."
+  ]
+}
