@@ -453,3 +453,32 @@ completion, teardown, new preparation and outside-battle clear continuity.
 This does not prove continuity over arbitrary missing observations or
 process restarts. Four synthetic regressions cover mid-sample pause/resume,
 frame regression, real exit and changed core.
+
+
+## P6-I3 first slice: bounded connection supervision
+
+Optional --managed wraps the existing reader without changing its acquisition
+or gameplay behavior. A fresh reader and transport are constructed per attempt;
+the original exact build and process checks still apply. Normal outside-battle,
+preparation, pause transitions and transient frame rejection do not reconnect.
+Recognized connection failures or a closed native channel discard the entire
+observation, clear reader state and close owned resources before another attempt.
+A new reader session never inherits old battle identities or values.
+
+The default total budget is three connection attempts per bounded CLI run,
+with one- and two-second backoff. Explicit incompatible builds, pin/protocol
+mismatch or failed cleanup block further attempts. A failed cleanup may be
+retried by final shutdown, not by opening another helper. Unavailable output
+contains no stage or collection data. Managed rows carry connection_session_id,
+connection_sequence, connection_attempt, connection_state and, when applicable,
+connection_failure_reason; these do not replace reader-scoped identities.
+This is a bounded polling supervisor, not an installed service or a promise
+of hard real-time startup latency. Individual transport operations retain
+their existing timeouts. The managed CLI still requires a hash-pinned binding
+file; automatic discovery of a new process binding is NOT implemented.
+The injected provider interface permits a future verified discovery source.
+Synthetic tests validate restart with a supplied fresh binding, not live
+restart rediscovery. No game restart, privilege escalation or MAA integration.
+
+Run with the existing arguments plus --managed. Run regression tests:
+    python -m unittest tools.game_update.test_en_connection -v

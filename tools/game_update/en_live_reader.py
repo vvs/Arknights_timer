@@ -29,8 +29,7 @@ APK_HASHES = PROFILE["apk_hashes"]
 META_HASH = PROFILE["metadata_sha256"]
 
 
-class Unavailable(RuntimeError):
-    pass
+from tools.game_update.en_connection import Unavailable
 
 
 def require(ok, reason):
@@ -518,6 +517,7 @@ def main():
     p.add_argument("--cached-stats", action="store_true", help="experimental current SP and cached combat stats")
     p.add_argument("--counters", action="store_true", help="experimental independently guarded battlefield counters")
     p.add_argument("--lifecycle", action="store_true", help="experimental explicit controller lifecycle checks")
+    p.add_argument("--managed", action="store_true", help="bounded connection recovery with pinned binding")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--hz", type=float, default=5)
     a = p.parse_args()
@@ -529,9 +529,10 @@ def main():
         require(bool(a.memsrv) == bool(a.memsrv_sha256), "helper_and_digest_required")
         if a.memsrv:
             require(a.samples / a.hz <= 60, "native_session_limit")
-            io = MemsrvReadOnly(a.adb, a.serial, a.memsrv, a.memsrv_sha256)
-        else:
-            io = AdbReadOnly(a.adb, a.serial)
+        def transport_factory():
+            if a.memsrv:
+                return MemsrvReadOnly(a.adb, a.serial, a.memsrv, a.memsrv_sha256)
+            return AdbReadOnly(a.adb, a.serial)
         stage_index = load_stage_index(a.stage_table) if a.stage_table else None
         require(not a.units or bool(a.memsrv), "units_require_native_transport")
         require(not a.unit_tiles or a.units, "unit_tiles_require_units")
@@ -539,16 +540,30 @@ def main():
         require(not a.unit_attributes or a.unit_details, "unit_attributes_require_details")
         require(not a.cached_stats or a.unit_attributes, "cached_stats_require_attributes")
         require(not a.counters or bool(a.memsrv), "counters_require_native_transport")
-        reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index,
-                        units=a.units, unit_tiles=a.unit_tiles, unit_details=a.unit_details,
-                        unit_attributes=a.unit_attributes, cached_stats=a.cached_stats, counters=a.counters, lifecycle=a.lifecycle)
+        def binding_provider():
+            return load_binding(a.binding, a.sha256)
+        def reader_factory(transport, binding):
+            return Reader(transport, binding, stage_index=stage_index,
+                          units=a.units, unit_tiles=a.unit_tiles, unit_details=a.unit_details,
+                          unit_attributes=a.unit_attributes, cached_stats=a.cached_stats,
+                          counters=a.counters, lifecycle=a.lifecycle)
+        if a.managed:
+            from tools.game_update.en_connection import ConnectionSupervisor
+            io = ConnectionSupervisor(transport_factory, binding_provider, reader_factory)
+            reader = io
+        else:
+            io = transport_factory()
+            reader = reader_factory(io, binding_provider())
         for i in range(a.samples):
             start = time.monotonic()
             row = reader.sample()
-            row["transport"] = io.transport
+            if not a.managed:
+                row["transport"] = io.transport
             print(json.dumps(row, allow_nan=False, separators=(",", ":")), flush=True)
             if i+1 < a.samples:
                 time.sleep(max(0, 1/a.hz - (time.monotonic()-start)))
+        if a.managed and reader.terminal:
+            status = 2
     except (Unavailable, OSError, ValueError, UnicodeError, struct.error,
             subprocess.SubprocessError, IndexError, KeyError, TypeError) as exc:
         reason = str(exc) if isinstance(exc, Unavailable) else "startup_validation_failed"

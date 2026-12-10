@@ -1,0 +1,134 @@
+"""Synthetic transport and restart failures; no device access."""
+import unittest
+from tools.game_update.en_connection import ConnectionSupervisor, Unavailable
+
+
+class Transport:
+    transport = "memsrv-v5"
+    def __init__(self):
+        self.sock = object()
+        self.closed = 0
+        self.fail_cleanup = False
+
+    def close(self):
+        self.closed += 1
+        if self.fail_cleanup:
+            raise Unavailable("cleanup_failed")
+        self.sock = None
+
+
+class FakeReader:
+    def __init__(self, io, binding):
+        self.io = io
+        self.binding = binding
+        self.reason = None
+
+    def sample(self):
+        if self.reason:
+            return {"status": "unavailable", "reason": self.reason,
+                    "battle_id": None, "stage": {}, "collections": {}}
+        return {"status": "observed", "battle_id": str(self.binding),
+                "stage": {"dp": 0}, "collections": {}}
+
+
+class SupervisorTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.transports = []
+        self.readers = []
+        self.binding = 1
+        self.failure = None
+        self.s = ConnectionSupervisor(self.transport, lambda: self.binding,
+                                      self.reader, clock=lambda:self.now,
+                                      timestamp=lambda:int(self.now*1000))
+
+    def transport(self):
+        io = Transport()
+        self.transports.append(io)
+        return io
+
+    def reader(self, io, binding):
+        if self.failure:
+            raise Unavailable(self.failure)
+        r = FakeReader(io,binding)
+        self.readers.append(r)
+        return r
+
+    def assert_unavailable(self,row):
+        self.assertEqual(row["status"],"unavailable")
+        self.assertEqual(row["stage"],{})
+        self.assertEqual(row["collections"],{})
+        self.assertIsNone(row["battle_id"])
+
+    def test_normal_lifecycle_does_not_reconnect(self):
+        self.s.sample()
+        for reason in ("lifecycle_not_playing","lifecycle_transition_during_sample",
+                       "frame_changed_during_read"):
+            self.readers[0].reason=reason
+            self.assert_unavailable(self.s.sample())
+        self.assertEqual(len(self.transports),1)
+        self.assertEqual(self.transports[0].closed,0)
+        self.s.close()
+        self.assertEqual(self.transports[0].closed,1)
+
+    def test_restart_rebinds_via_provider_and_discards_old_state(self):
+        a=self.s.sample()
+        self.readers[0].reason="process_identity_changed"
+        self.binding=2
+        b=self.s.sample()
+        self.assert_unavailable(b)
+        self.assertEqual(self.transports[0].closed,1)
+        self.assert_unavailable(self.s.sample())
+        self.now=1
+        c=self.s.sample()
+        self.assertEqual(c["status"],"observed")
+        self.assertNotEqual(c["battle_id"],a["battle_id"])
+        self.assertEqual(c["connection_session_id"],a["connection_session_id"])
+        self.assertEqual(c["connection_sequence"],4)
+        self.assertEqual(c["connection_attempt"],2)
+
+    def test_channel_loss_discards_even_apparently_observed_row(self):
+        self.s.sample()
+        self.transports[0].sock=None
+        b=self.s.sample()
+        self.assert_unavailable(b)
+        self.assertEqual(b["reason"],"native_channel_closed")
+
+    def test_build_mismatch_is_terminal(self):
+        self.failure="apk_digest_mismatch"
+        self.assert_unavailable(self.s.sample())
+        self.now=100
+        self.assertEqual(self.s.sample()["reason"],"apk_digest_mismatch")
+        self.assertEqual(len(self.transports),1)
+        self.assertEqual(self.transports[0].closed,1)
+
+    def test_retry_budget_and_backoff(self):
+        self.failure="process_identity_changed"
+        self.assert_unavailable(self.s.sample())
+        self.assertEqual(self.s.sample()["reason"],"connection_retry_backoff")
+        self.now=1
+        self.assert_unavailable(self.s.sample())
+        self.now=2
+        self.assertEqual(self.s.sample()["reason"],"connection_retry_backoff")
+        self.now=3
+        self.assertEqual(self.s.sample()["reason"],"connection_attempt_budget_exhausted")
+        self.now=100
+        self.assert_unavailable(self.s.sample())
+        self.assertEqual(len(self.transports),3)
+        self.assertTrue(all(io.closed==1 for io in self.transports))
+
+    def test_cleanup_failure_blocks_new_connection(self):
+        self.s.sample()
+        self.transports[0].fail_cleanup=True
+        self.readers[0].reason="native_eof"
+        self.assertEqual(self.s.sample()["reason"],"connection_cleanup_failed")
+        self.now=100
+        self.assert_unavailable(self.s.sample())
+        self.assertEqual(len(self.transports),1)
+
+    def test_provider_failure_never_creates_transport(self):
+        def invalid():
+            raise Unavailable("binding_digest_mismatch")
+        self.s.binding_provider=invalid
+        self.assertEqual(self.s.sample()["reason"],"binding_digest_mismatch")
+        self.assertEqual(self.transports,[])
