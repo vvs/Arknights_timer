@@ -103,3 +103,21 @@ The actual paused OF-3 ("Race Walking") session yielded 30/30 samples with
 the exact resource and unique stage-table match at 9.874 Hz, median full
 sample duration 62 ms, p95 observation age bound 32 ms. Active battle
 sampling and automatic process/battle lifecycle remain unverified.
+
+## Static Phantom map context (offline)
+
+`tools/game_update/en_stage_context.py` normalizes all 54 previously pinned
+EN Phantom level assets into a static context index. It verifies the exact
+manifest digest, regional revision, individual file sizes and hashes. Tile
+indices are resolved and source rows reversed exactly once to the documented
+bottom-left coordinate convention. Authored tile properties, route definitions,
+extra routes and options are preserved. The wave count is authored, not the
+actual runtime schedule. Exact full resource lookup (case normalization only)
+never falls back to a basename. No runtime occupancy or active entity data is
+inferred. The stage assets are a separate community data snapshot, not proof
+of the active map or selected IS variant. The index is intentionally separate
+from the live JSONL stream and not deployed to MAA.
+
+    python -m tools.game_update.en_stage_context <pinned-phantom-levels> <research-output.json>
+
+This step is entirely offline and does not connect to MuMu or interrupt farming.
