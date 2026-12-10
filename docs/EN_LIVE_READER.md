@@ -199,3 +199,42 @@ Counts are repeated per-sample member occurrences, not unique entities.
 An independent graphic-coordinate/static-key cross-check was attempted
 afterwards but the battle was no longer active; no cross-check result.
 No new persistent identities, HP/SP, protected fields, or game actions.
+
+## Experimental plain unit details and packed confirmation
+
+Use `--units --unit-details`, optionally with `--unit-tiles`, to request
+plain HP, creation time, respawn count and enemy previous-frame position
+candidates. Entity instance candidates are opaque reader-epoch-scoped
+hashes of object reference, creation time, respawn count and type. They
+distinguish same-type members and can recur across accepted snapshots, but
+are not authoritative engine instance IDs; object reuse/lifecycle semantics
+remain unverified. No raw object addresses are published. Invalid numeric
+fields remain null. SP and protected fields are deliberately not decoded.
+
+When tiles and details are both enabled, a separate optional TileGraphic
+coordinate agreement field is collected only for the expected class.
+Unrecognized graphics remain null. Previous-position coordinates are kept
+in their engine coordinate convention without automatically converting them
+to a current tile. Position and HP are experimental, not externally verified.
+
+First active IS detail recording: From Afar (12x8), 100 core observations,
+16 accepted unit snapshots, 73 frame-change and 11 binding-change
+rejections, median full duration187.5ms. 20 distinct candidate IDs,19
+recurring,9 IDs with changing HP and5 with changing fractional enemy
+position. All178 enemy occurrences with both fields had round(x)=col and
+round(y)=row. This corroborates the coordinate convention across two
+runtime fields, not independent visual alignment. TileGraphic agreement
+unavailable in all sampled members. All recognized Character/Token/Enemy
+occurrences had candidate HP and identity; Trap remains unsupported.
+
+Subsequently increased the bounded packed native read limit from64 to512
+requests (upstream max8192; per-request192-byte limit unchanged). Frame
+reads bracket the confirmation and mutable HP/position values inside one
+packed request when it fits. Structural fields still match their discovery
+values; mutable HP/position are taken from the final guarded pass rather
+than required to remain unchanged during discovery. This is not an atomic
+engine transaction. The follow-up live benchmark found no active battle
+in100 attempts, so improved live acceptance and throughput are not yet
+established. Regression tests cover the larger packed read and bounds,
+frame rejection, final-pass HP, invalid numeric fields, identity scope and
+creation/respawn changes, and graphic agreement fixtures.

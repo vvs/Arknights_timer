@@ -243,6 +243,19 @@ class NativeTransportTests(unittest.TestCase):
         self.assertEqual(io.read_many([(0x1000,4),(0x1100,8)]),[b"abcd",b"12345678"])
         self.assertFalse(sock.closed)
 
+    def test_native_large_packed_read(self):
+        requests=[(0x1000,4)]*128
+        response=struct.pack("<Q",128)+struct.pack("<"+"q"*128,*([4]*128))+b"abcd"*128
+        io,sock=self.fixture(response)
+        self.assertEqual(io.read_many(requests),[b"abcd"]*128)
+        self.assertEqual(len(sock.sent),1)
+
+    def test_native_read_count_limit(self):
+        io,sock=self.fixture(b"")
+        with self.assertRaisesRegex(Unavailable,"read_count_limit"):
+            io.read_many([(0x1000,4)]*513)
+        self.assertEqual(sock.sent,[])
+
     def test_unmapped_rejected_before_io(self):
         io, sock = self.fixture(b"")
         with self.assertRaisesRegex(Unavailable,"unmapped_read"):

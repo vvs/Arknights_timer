@@ -3,6 +3,8 @@
 Only named version-pinned fields; no protected counters or game actions.
 Membership refers to the game's collection, not necessarily visible/alive units.
 """
+import hashlib
+import math
 import re
 import struct
 from tools.game_update.en_observation_profile import OFFSET, PROFILE
@@ -26,16 +28,21 @@ def unpack_i(raw):
 
 
 def batches(io, requests):
-    return [v for i in range(0, len(requests), 64)
-            for v in io.read_many(requests[i:i+64])]
+    limit = getattr(io, "max_batch", 64)
+    return [v for i in range(0, len(requests), limit)
+            for v in io.read_many(requests[i:i+limit])]
 
 
-def collect(io, controller, slot, static, core_guard_requests, core_guard_values, clock, tiles=False):
+def collect(io, controller, slot, static, core_guard_requests, core_guard_values, clock,
+            tiles=False, details=False, identity_scope_key=None):
+    if details:
+        check(isinstance(identity_scope_key,str) and bool(identity_scope_key),"missing_identity_scope")
     # Candidate fields are deliberately isolated from previously validated core.
     o = {k: v["offset"] for k, v in PROFILE["unit_candidate_fields"].items()}
     started = clock()
     roots = list(core_guard_requests)
     expected = list(core_guard_values)
+    dynamic = []
     def remember(addr, size, raw=None):
         value = io.read(addr, size) if raw is None else raw
         roots.append((addr, size))
@@ -58,6 +65,7 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
 
     tile_index = None
     dimensions = None
+    verified_tiles = {}
     if tiles:
         map_addr = ptr(controller+o["controller_map"])
         identity(map_addr,("Map","Torappu.Battle"))
@@ -136,8 +144,29 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
                         text = raw.decode("utf-16-le")
                         if re.fullmatch(r"[A-Za-z0-9_#.-]+",text):
                             item["type_id"] = text
+            if details:
+                item["hp_candidate"] = None
+                item["instance_candidate"] = None
+                if kind == "enemies":
+                    item["previous_position_candidate"] = None
+                if accepted:
+                    dynamic.append(((member+o["entity_hp"],8), item, "hp_candidate"))
+                    if character_layout or kind == "enemies":
+                        created = struct.unpack("<q",remember(member+o["character_created" if character_layout else "enemy_created"],8))[0]
+                        respawns = unpack_i(remember(member+o["entity_respawn_count"],4))
+                        if 0 <= created <= (86400<<32) and 0 <= respawns <= 100000 and "type_id" in item:
+                            # Opaque candidate identity; not an authoritative engine ID.
+                            identity_parts = (identity_scope_key,kind,member,created,respawns,item["type_id"])
+                            item["instance_candidate"] = hashlib.sha256(repr(identity_parts).encode("utf-8")).hexdigest()[:32]
+                            item["created_time_candidate_s"] = created/(1<<32)
+                            item["respawn_count_candidate"] = respawns
+                    if kind == "enemies":
+                        dynamic.append(((member+o["enemy_previous_position"],8), item,
+                                        "previous_position_candidate"))
             if tile_index is not None:
                 item["tile_candidate"] = None
+                if details:
+                    item["tile_graphic_agreement"] = None
                 if character_layout or (kind == "enemies" and accepted):
                     tile = ptr(member+o["character_root_tile" if character_layout else "enemy_current_tile"])
                     if tile in tile_index:
@@ -151,6 +180,18 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
                             if class_identity(klass) == ("Tile","Torappu.Battle"):
                                 row,col = tile_index[tile]
                                 item["tile_candidate"] = {"row":row,"col":col}
+                                if details:
+                                    if tile not in verified_tiles:
+                                        graphic = ptr(tile+o["tile_graphic"])
+                                        agreement = None
+                                        if graphic:
+                                            gklass = ptr(graphic)
+                                            gname,gns = class_identity(gklass)
+                                            if gns == "Torappu.Battle" and "TileGraphic" in gname:
+                                                actual = struct.unpack("<ii",remember(graphic+o["graphic_grid"],8))
+                                                agreement = actual == (row,col)
+                                        verified_tiles[tile] = agreement
+                                    item["tile_graphic_agreement"] = verified_tiles[tile]
                                 break
                             klass = ptr(klass+OFFSET["class_parent"])
             if "type_id" not in item:
@@ -169,16 +210,38 @@ def collect(io, controller, slot, static, core_guard_requests, core_guard_values
         check(request not in unique or unique[request] == value,"unit_discovery_changed")
         unique[request] = value
     roots,expected = list(unique),list(unique.values())
-    start_frame = io.read(*f)
-    actual = batches(io, roots)
-    end_frame = io.read(*f)
+    # Native packed reads bracket the confirmation and the mutable values
+    # with frame reads on-device, not with separate host round trips.
+    # This is frame-guarded, not an atomic engine snapshot.
+    requests = roots + [request for request,_,_ in dynamic]
+    if getattr(io,"max_batch",0) >= len(requests)+2:
+        blocks = io.read_many([f] + requests + [f])
+        start_frame, end_frame = blocks[0], blocks[-1]
+        values = blocks[1:-1]
+    else:
+        start_frame = io.read(*f)
+        values = batches(io,requests)
+        end_frame = io.read(*f)
     check(start_frame == end_frame,"unit_frame_changed")
-    check(actual == expected,"unit_binding_changed")
+    check(values[:len(roots)] == expected,"unit_binding_changed")
+    check(len(values) == len(requests),"unit_response_length")
+    for (_,item,field),raw in zip(dynamic,values[len(roots):]):
+        if field == "hp_candidate":
+            hp = struct.unpack("<q",raw)[0]/(1<<32)
+            if 0 <= hp <= 1000000000:
+                item[field] = hp
+        else:
+            x,y = struct.unpack("<ff",raw)
+            if math.isfinite(x) and math.isfinite(y) and abs(x)<=10000 and abs(y)<=10000:
+                item[field] = {"x":x,"y":y,"scope":"engine_previous_frame_unmapped"}
     ended = clock()
     check(0 <= ended-started <= 200,"unit_observation_expired")
     result = {"status":"candidate_observed","scope":"unit_manager_membership",
             "identity_scope":"sample_only","frame":struct.unpack("<I",end_frame)[0],
             "sampled_ms":started,"validated_ms":ended,"collections":domains}
+    if details:
+        result["identity_scope"] = "reader_epoch_object_creation_respawn_candidate"
+        result["attribute_scope"] = "plain_fields_candidate_not_independently_validated"
     if dimensions is not None:
         result["map_dimensions"] = dimensions
         result["tile_scope"] = "candidate_root_or_current_tile_not_continuous_position"

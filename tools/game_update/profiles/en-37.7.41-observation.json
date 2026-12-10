@@ -162,6 +162,41 @@
       "offset": 800,
       "encoding": "pointer",
       "evidence": "extracted_candidate"
+    },
+    "character_created": {
+      "offset": 864,
+      "encoding": "q32.32",
+      "evidence": "extracted_candidate"
+    },
+    "enemy_created": {
+      "offset": 1136,
+      "encoding": "q32.32",
+      "evidence": "extracted_candidate"
+    },
+    "entity_respawn_count": {
+      "offset": 120,
+      "encoding": "i32",
+      "evidence": "extracted_candidate"
+    },
+    "entity_hp": {
+      "offset": 64,
+      "encoding": "q32.32",
+      "evidence": "extracted_candidate"
+    },
+    "enemy_previous_position": {
+      "offset": 976,
+      "encoding": "f32_pair",
+      "evidence": "extracted_candidate"
+    },
+    "tile_graphic": {
+      "offset": 48,
+      "encoding": "pointer",
+      "evidence": "upstream_candidate"
+    },
+    "graphic_grid": {
+      "offset": 32,
+      "encoding": "i32_pair",
+      "evidence": "upstream_candidate"
     }
   }
 }

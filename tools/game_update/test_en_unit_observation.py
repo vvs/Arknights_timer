@@ -96,9 +96,19 @@ class Fixture:
         self.setptr(0x8200+o["enemy_current_tile"],addresses[2])
         self.setptr(0x8300+o["enemy_current_tile"],0)
 
-    def collect(self,tiles=False):
+    def add_details(self):
+        for addr,field in ((0x8000,"character_created"),(0x8100,"character_created"),
+                           (0x8200,"enemy_created"),(0x8300,"enemy_created")):
+            self.data[addr+self.o[field],8]=struct.pack("<q",1<<30)
+            self.data[addr+self.o["entity_respawn_count"],4]=i(0)
+            self.data[addr+self.o["entity_hp"],8]=struct.pack("<q",100<<32)
+        for addr in (0x8200,0x8300):
+            self.data[addr+self.o["enemy_previous_position"],8]=struct.pack("<ff",1.25,2.5)
+
+    def collect(self,tiles=False,details=False,scope="test-epoch"):
         return collect(self,self.controller,self.slot,self.static,
-                       [(self.slot,8)],[q(self.controller)],self.clock,tiles=tiles)
+                       [(self.slot,8)],[q(self.controller)],self.clock,tiles=tiles,
+                       details=details,identity_scope_key=scope)
 
 
 class UnitObservationTests(unittest.TestCase):
@@ -191,6 +201,73 @@ class UnitObservationTests(unittest.TestCase):
         x=f.collect()
         self.assertNotIn("map_dimensions",x)
         self.assertNotIn("tile_candidate",x["collections"]["allies"]["entities"][0])
+
+    def test_details_distinguish_same_type_and_persist(self):
+        f=Fixture();f.add_details()
+        a=f.collect(details=True)["collections"]["enemies"]["entities"]
+        self.assertNotEqual(a[0]["instance_candidate"],a[1]["instance_candidate"])
+        self.assertEqual(a[0]["hp_candidate"],100)
+        self.assertEqual(a[0]["created_time_candidate_s"],.25)
+        self.assertEqual(a[0]["previous_position_candidate"]["x"],1.25)
+        f.data[0x8200+f.o["entity_hp"],8]=struct.pack("<q",90<<32)
+        b=f.collect(details=True)["collections"]["enemies"]["entities"]
+        self.assertEqual(a[0]["instance_candidate"],b[0]["instance_candidate"])
+        self.assertEqual(b[0]["hp_candidate"],90)
+
+    def test_identity_changes_on_epoch_creation_and_respawn(self):
+        f=Fixture();f.add_details()
+        def instance(scope="test-epoch"):
+            return f.collect(details=True,scope=scope)["collections"]["enemies"]["entities"][0]["instance_candidate"]
+        a=instance()
+        self.assertNotEqual(a,instance("next-epoch"))
+        f.data[0x8200+f.o["enemy_created"],8]=struct.pack("<q",1<<31)
+        b=instance()
+        self.assertNotEqual(a,b)
+        f.data[0x8200+f.o["entity_respawn_count"],4]=i(1)
+        self.assertNotEqual(b,instance())
+
+    def test_invalid_plain_fields_unavailable(self):
+        f=Fixture();f.add_details()
+        f.data[0x8200+f.o["entity_hp"],8]=struct.pack("<q",-1)
+        f.data[0x8200+f.o["enemy_previous_position"],8]=struct.pack("<ff",float("nan"),1)
+        f.data[0x8200+f.o["entity_respawn_count"],4]=i(-1)
+        x=f.collect(details=True)["collections"]["enemies"]["entities"][0]
+        self.assertIsNone(x["hp_candidate"])
+        self.assertIsNone(x["previous_position_candidate"])
+        self.assertIsNone(x["instance_candidate"])
+
+    def test_packed_frame_guard_rejects_changed_frame(self):
+        f=Fixture();f.add_details();f.max_batch=512
+        original=f.read_many
+        def read_many(req):
+            out=original(req)
+            frame=(f.static+OFFSET["clock_frame"],4)
+            if req[0]==frame and req[-1]==frame:
+                out[-1]=i(11)
+            return out
+        f.read_many=read_many
+        with self.assertRaisesRegex(UnitReadError,"unit_frame_changed"):
+            f.collect(details=True)
+
+    def test_packed_mutable_hp_read_in_confirmation(self):
+        f=Fixture();f.add_details();f.max_batch=512
+        f.change=lambda: f.data.__setitem__((0x8200+f.o["entity_hp"],8),struct.pack("<q",75<<32))
+        x=f.collect(details=True)["collections"]["enemies"]["entities"][0]
+        self.assertEqual(x["hp_candidate"],75)
+
+    def test_graphic_coordinates_agree_or_disagree(self):
+        f=Fixture();f.add_details();f.add_map()
+        for idx in (2,4,5):
+            tile=0xa000+idx*0x100
+            graphic=0xc000+idx*0x100
+            f.setptr(tile+f.o["tile_graphic"],graphic)
+            f.object(graphic,0xd000,("TileGraphic","Torappu.Battle"))
+            f.data[graphic+f.o["graphic_grid"],8]=struct.pack("<ii",*divmod(idx,3))
+        x=f.collect(tiles=True,details=True)
+        self.assertTrue(x["collections"]["allies"]["entities"][0]["tile_graphic_agreement"])
+        f.data[0xc400+f.o["graphic_grid"],8]=struct.pack("<ii",0,0)
+        x=f.collect(tiles=True,details=True)
+        self.assertFalse(x["collections"]["allies"]["entities"][0]["tile_graphic_agreement"])
 
     def test_collection_root_change_rejected(self):
         f=Fixture()

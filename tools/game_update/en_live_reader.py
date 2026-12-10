@@ -145,6 +145,7 @@ class MemsrvReadOnly(AdbReadOnly):
     Android TCP listener. The host still validates the same observation fields.
     """
     transport = "memsrv-v5"
+    max_batch = 512  # bounded well below upstream MAX_REQ=8192
 
     def __init__(self, adb, serial, binary, digest):
         super().__init__(adb, serial)
@@ -204,7 +205,7 @@ class MemsrvReadOnly(AdbReadOnly):
         return bytes(out)
 
     def read_many(self, requests):
-        require(0 < len(requests) <= 64, "read_count_limit")
+        require(0 < len(requests) <= self.max_batch, "read_count_limit")
         for addr, size in requests:
             require(type(addr) is int and type(size) is int and 0 < size <= 192
                     and any(a <= addr and addr + size <= z for a, z in self.regions),
@@ -217,7 +218,13 @@ class MemsrvReadOnly(AdbReadOnly):
             require(count == len(requests), "native_count_mismatch")
             sizes = struct.unpack("<" + "q"*count, self._exact(8*count))
             require(sizes == tuple(size for _, size in requests), "short_native_read")
-            return [self._exact(size) for size in sizes]
+            raw = self._exact(sum(sizes))
+            result = []
+            offset = 0
+            for size in sizes:
+                result.append(raw[offset:offset+size])
+                offset += size
+            return result
         except (Unavailable, OSError, struct.error):
             self.sock.close()
             self.sock = None
@@ -270,11 +277,12 @@ def decode_clock(frame_raw, fp_raw, float_raw, delta_raw):
 
 
 class Reader:
-    def __init__(self, io, binding, clock=monotonic_ms, stage_index=None, units=False, unit_tiles=False):
+    def __init__(self, io, binding, clock=monotonic_ms, stage_index=None, units=False, unit_tiles=False, unit_details=False):
         self.io, self.b, self.clock = io, binding, clock
         self.stage_index = stage_index
         self.units = units
         self.unit_tiles = unit_tiles
+        self.unit_details = unit_details
         self.klass = int(binding["class_address"], 16)
         self.sf = int(binding["static_fields_address"], 16)
         self.signature = struct.pack("<QQ", *(int(x, 16) for x in binding["metadata_name_pointers"]))
@@ -358,11 +366,14 @@ class Reader:
         frame, fp, sec, delta = decode_clock(*data[:4])
         total = struct.unpack("<i", data[4])[0]
         require(0 <= total <= 10000, "total_invalid")
+        key = (obj, q(6), sched)
+        next_generation = self.generation + int(self.previous is None or self.previous[0] != key or frame < self.previous[1])
         unit_observation = None
         if self.units:
             from tools.game_update.en_unit_observation import collect, UnitReadError
             try:
-                unit_observation = collect(io,obj,self.slot,self.sf,guards,before,self.clock,tiles=self.unit_tiles)
+                unit_observation = collect(io,obj,self.slot,self.sf,guards,before,self.clock,tiles=self.unit_tiles,
+                                           details=self.unit_details,identity_scope_key=f"{self.session}-{next_generation}")
             except (UnitReadError, Unavailable) as exc:
                 unit_observation = {"status":"unavailable","reason":str(exc)}
             except (ValueError, OSError, UnicodeError, struct.error,
@@ -372,9 +383,7 @@ class Reader:
         captured = self.clock()
         require(captured >= sampled >= started, "clock_regressed")
         require(captured - sampled <= 250, "sample_expired")
-        key = (obj, q(6), sched)
-        if self.previous is None or self.previous[0] != key or frame < self.previous[1]:
-            self.generation += 1
+        self.generation = next_generation
         self.previous = (key, frame)
         # Timestamp conservatively at read start; no cross-process clock inference.
         def current(v):
@@ -425,6 +434,7 @@ def main():
     p.add_argument("--stage-table", help="pinned EN stage table for resource resolution")
     p.add_argument("--units", action="store_true", help="experimental unit collection identities")
     p.add_argument("--unit-tiles", action="store_true", help="experimental map-relative unit tiles")
+    p.add_argument("--unit-details", action="store_true", help="experimental plain combat fields and identity candidates")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--hz", type=float, default=5)
     a = p.parse_args()
@@ -442,7 +452,8 @@ def main():
         stage_index = load_stage_index(a.stage_table) if a.stage_table else None
         require(not a.units or bool(a.memsrv), "units_require_native_transport")
         require(not a.unit_tiles or a.units, "unit_tiles_require_units")
-        reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index, units=a.units, unit_tiles=a.unit_tiles)
+        require(not a.unit_details or a.units, "unit_details_require_units")
+        reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index, units=a.units, unit_tiles=a.unit_tiles, unit_details=a.unit_details)
         for i in range(a.samples):
             start = time.monotonic()
             row = reader.sample()

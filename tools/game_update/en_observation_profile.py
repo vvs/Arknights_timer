@@ -30,6 +30,8 @@ def load_profile(path=PROFILE_PATH):
         "controller_unit_manager", "manager_characters", "manager_enemies",
         "unordered_items", "unordered_count", "array_length", "array_items", "entity_id",
         "controller_map", "map_tiles", "tiles_header", "character_root_tile", "enemy_current_tile",
+        "character_created", "enemy_created", "entity_respawn_count", "entity_hp",
+        "enemy_previous_position", "tile_graphic", "graphic_grid",
     }
     if set(unit_fields) != expected_unit_fields:
         raise ValueError("unexpected unit candidate definitions")
