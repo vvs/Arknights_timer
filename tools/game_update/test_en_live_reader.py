@@ -1,0 +1,203 @@
+import hashlib
+import json
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+
+from tools.game_update.en_live_reader import (
+    AdbReadOnly, APK_HASHES, META_HASH, PACKAGE, Reader, Unavailable,
+    decode_clock, load_binding,
+)
+
+
+def q(v):
+    return struct.pack("<Q", v)
+
+
+def i(v):
+    return struct.pack("<i", v)
+
+
+class FixtureIO:
+    """Only public synthetic values; no Android or process access."""
+    def __init__(self):
+        self.b = {
+            "package": PACKAGE, "local_metadata_sha256": META_HASH,
+            "class_name": "Torappu.Battle.BattleController",
+            "process": {"pid": 42, "start_ticks": 7, "boot_id": "fixture"},
+            "class_address": "0x1000", "static_fields_address": "0x2000",
+            "metadata_name_pointers": ["0x3000", "0x4000"],
+        }
+        self.process = dict(self.b["process"])
+        self.blocks = {
+            (0x1000+0x58, 8): q(0x5000),
+            (0x5000+0xb8, 8): q(0x6000),
+            (0x6000, 8): q(0x7000),
+            (0x7000+0x30, 8): q(0x8000),
+            (0x8000, 8): q(0x9000),
+            (0x9000+16, 16): q(0xa000)+q(0xb000),
+            (0x1000+16, 16): q(0x3000)+q(0x4000),
+            (0x1000+0xb8, 8): q(0x2000),
+            (0x7000, 8): q(0x1000),
+            (0x7000+0x10, 8): q(0xc000),
+            (0x7000+0x214, 4): i(2),
+            (0x8000+0x130, 8): q(0x7000),
+            (0x8000+0x128, 4): i(38),
+        }
+        self.classes = {
+            0x1000: ("BattleController", "Torappu.Battle"),
+            0x5000: ("SingletonMonoBehaviour`1", "Torappu"),
+            0x9000: ("Scheduler", "Torappu.Battle"),
+        }
+        self.set_clock(660)
+        self.mutate = None
+
+    def set_clock(self, frame):
+        t = frame / 30
+        self.blocks[0x2000+0x14, 4] = struct.pack("<I", frame)
+        self.blocks[0x2000+0x18, 8] = struct.pack("<q", round(t*2**32))
+        self.blocks[0x2000+0x28, 4] = struct.pack("<f", t)
+        self.blocks[0x2000+0x48, 8] = struct.pack("<q", round(2**32/30))
+
+    def bind(self, expected):
+        if self.process != expected:
+            raise Unavailable("process_identity_changed")
+
+    def identity(self):
+        return dict(self.process)
+
+    def class_identity(self, k):
+        return self.classes[k]
+
+    def read(self, addr, n):
+        if (addr,n) not in self.blocks:
+            raise Unavailable("unmapped_read")
+        return self.blocks[addr,n]
+
+    def ptr(self, addr):
+        return struct.unpack("<Q", self.read(addr,8))[0]
+
+    def read_many(self, requests):
+        result = [self.read(a,n) for a,n in requests]
+        if self.mutate:
+            self.mutate(requests,result)
+        return result
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0
+        self.step = 20
+
+    def __call__(self):
+        self.now += self.step
+        return self.now
+
+
+class ReaderTests(unittest.TestCase):
+    def setUp(self):
+        self.io = FixtureIO()
+        self.clock = Clock()
+        self.reader = Reader(self.io,self.io.b,self.clock)
+
+    def test_publishes_only_validated_fields(self):
+        x = self.reader.sample()
+        self.assertEqual(x["status"],"observed")
+        self.assertEqual(set(x["stage"]),{"fixed_frame","game_time_s","total_enemies"})
+        self.assertEqual(x["stage"]["fixed_frame"]["value"],660)
+        self.assertEqual(x["stage"]["total_enemies"]["value"],38)
+        self.assertEqual(x["collections"],{})
+        self.assertLessEqual(x["stage"]["game_time_s"]["sampled_ms"],x["captured_ms"])
+        self.assertEqual(x["battle_identity_scope"],"reader_local_epoch")
+
+    def test_advance_and_reset(self):
+        a = self.reader.sample()
+        self.io.set_clock(989)
+        b = self.reader.sample()
+        self.io.set_clock(10)
+        c = self.reader.sample()
+        self.assertEqual(a["battle_id"],b["battle_id"])
+        self.assertNotEqual(b["battle_id"],c["battle_id"])
+        self.assertEqual(c["sequence"],3)
+
+    def test_discontinuity_discards_state(self):
+        a = self.reader.sample()
+        self.io.blocks[0x6000,8] = q(0)
+        b = self.reader.sample()
+        self.assertEqual(b["reason"],"no_active_battle")
+        self.assertEqual(b["stage"],{})
+        self.assertIsNone(b["battle_id"])
+        self.io.blocks[0x6000,8] = q(0x7000)
+        c = self.reader.sample()
+        self.assertNotEqual(a["battle_id"],c["battle_id"])
+
+    def test_process_mismatch(self):
+        self.io.process["start_ticks"] += 1
+        self.assertEqual(self.reader.sample()["reason"],"process_identity_changed")
+
+    def test_inactive_controller(self):
+        self.io.blocks[0x7000+0x214,4] = i(3)
+        self.assertEqual(self.reader.sample()["reason"],"not_verified_playing")
+
+    def test_scheduler_back_reference(self):
+        self.io.blocks[0x8000+0x130,8] = q(0x7777)
+        self.assertEqual(self.reader.sample()["reason"],"not_verified_playing")
+
+    def test_torn_guard(self):
+        self.io.mutate = lambda req,out: out.__setitem__(-1,b"x"*16)
+        self.assertEqual(self.reader.sample()["reason"],"binding_changed")
+
+    def test_frame_changes_during_read(self):
+        def change(req,out):
+            idx = [j for j,x in enumerate(req) if x == (0x2000+0x14,4)]
+            out[idx[-1]] = i(661)
+        self.io.mutate = change
+        self.assertEqual(self.reader.sample()["reason"],"frame_changed_during_read")
+
+    def test_sample_expiry(self):
+        self.clock.step = 251
+        self.assertEqual(self.reader.sample()["reason"],"sample_expired")
+
+    def test_zero_counter_is_not_unknown(self):
+        self.io.blocks[0x8000+0x128,4] = i(0)
+        self.assertEqual(self.reader.sample()["stage"]["total_enemies"]["value"],0)
+
+    def test_negative_counter_rejected(self):
+        self.io.blocks[0x8000+0x128,4] = i(-1)
+        self.assertEqual(self.reader.sample()["reason"],"total_invalid")
+
+    def test_clock_disagreement(self):
+        self.io.blocks[0x2000+0x28,4] = struct.pack("<f",100)
+        self.assertEqual(self.reader.sample()["reason"],"clock_invalid")
+
+    def test_binding_digest_pin(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)/"binding.json"
+            raw = json.dumps(self.io.b).encode()
+            p.write_bytes(raw)
+            self.assertEqual(load_binding(p,hashlib.sha256(raw).hexdigest()),self.io.b)
+            with self.assertRaisesRegex(Unavailable,"binding_digest_mismatch"):
+                load_binding(p,"0"*64)
+
+    def test_wrong_version_rejected_before_hashing(self):
+        io = AdbReadOnly("fake","fixture")
+        io.text = lambda *a,**kw: "versionName=37.7.42"
+        with self.assertRaisesRegex(Unavailable,"build_mismatch"):
+            io.verify_build()
+
+    def test_correct_version_but_wrong_apk_digest(self):
+        io = AdbReadOnly("fake","fixture")
+        def text(*a,**kw):
+            if a[1] == "dumpsys":
+                return "versionName=37.7.41\nversionCode=2000194\nprimaryCpuAbi=arm64-v8a\n"
+            if a[1] == "pm":
+                return "".join(f"package:/fixture/{n}\n" for n in APK_HASHES)
+            return "0"*64 + "  fixture"
+        io.text = text
+        with self.assertRaisesRegex(Unavailable,"apk_digest_mismatch"):
+            io.verify_build()
+
+
+if __name__ == "__main__":
+    unittest.main()
