@@ -154,3 +154,72 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(a["stage"],{})
         self.assertNotIn("counter_observation",a)
         self.assertIsNone(a["battle_id"])
+
+    def test_mid_sample_pause_resume_preserves_accepted_epoch(self):
+        first=self.reader.sample()
+        previous=self.reader.previous
+        generation=self.reader.generation
+        original=self.reader._sample
+        for count in (1,0,1,0):
+            def transition(started):
+                row=original(started)
+                self.set_pause(count)
+                return row
+            with patch.object(self.reader,"_sample",side_effect=transition):
+                rejected=self.reader.sample()
+            self.assertEqual(rejected["reason"],"lifecycle_transition_during_sample")
+            self.assertEqual(rejected["stage"],{})
+            self.assertEqual(rejected["collections"],{})
+            self.assertIsNone(rejected["battle_id"])
+            self.assertNotIn("unit_observation",rejected)
+            self.assertNotIn("counter_observation",rejected)
+            self.assertEqual(self.reader.previous,previous)
+            self.assertEqual(self.reader.generation,generation)
+            accepted=self.reader.sample()
+            self.assertEqual(accepted["battle_id"],first["battle_id"])
+            self.assertEqual(accepted["lifecycle_observation"]["phase"],
+                             "paused" if count else "playing")
+
+    def test_pause_transition_with_regressed_frame_resets_epoch(self):
+        first=self.reader.sample()
+        self.io.set_clock(10)
+        original=self.reader._sample
+        def transition(started):
+            row=original(started)
+            self.set_pause(1)
+            return row
+        with patch.object(self.reader,"_sample",side_effect=transition):
+            rejected=self.reader.sample()
+        self.assertEqual(rejected["reason"],"lifecycle_transition_during_sample")
+        self.assertIsNone(self.reader.previous)
+        self.assertNotEqual(first["battle_id"],self.reader.sample()["battle_id"])
+
+    def test_pause_transition_then_real_exit_resets_epoch(self):
+        first=self.reader.sample()
+        original=self.reader._sample
+        def transition(started):
+            row=original(started)
+            self.set_pause(1)
+            return row
+        with patch.object(self.reader,"_sample",side_effect=transition):
+            self.reader.sample()
+        self.io.blocks[0x6000,8]=q(0)
+        self.assertEqual(self.reader.sample()["lifecycle_observation"]["phase"],
+                         "outside_battle")
+        self.io.blocks[0x6000,8]=q(self.bc)
+        self.assertNotEqual(first["battle_id"],self.reader.sample()["battle_id"])
+
+    def test_pause_transition_with_changed_core_resets_epoch(self):
+        first=self.reader.sample()
+        original=self.reader._sample
+        def transition(started):
+            row=original(started)
+            key,frame=self.reader.previous
+            self.reader.previous=((key[0],key[1],0x1234,key[3]),frame)
+            self.set_pause(1)
+            return row
+        with patch.object(self.reader,"_sample",side_effect=transition):
+            rejected=self.reader.sample()
+        self.assertEqual(rejected["reason"],"lifecycle_transition_during_sample")
+        self.assertIsNone(self.reader.previous)
+        self.assertNotEqual(first["battle_id"],self.reader.sample()["battle_id"])

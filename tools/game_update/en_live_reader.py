@@ -315,6 +315,9 @@ class Reader:
         self.sequence += 1
         started = self.clock()
         lifecycle_observation = None
+        prior = self.previous
+        prior_generation = self.generation
+        preserve_epoch = False
         try:
             if self.lifecycle:
                 lifecycle_key,lifecycle_observation = observe_lifecycle(self)
@@ -325,10 +328,20 @@ class Reader:
                 final_key,final_lifecycle = observe_lifecycle(self)
                 phase_before=lifecycle_observation["phase"]
                 lifecycle_observation=final_lifecycle
-                require(final_key==lifecycle_key
-                        and self.previous is not None
-                        and self.previous[0][:2]==lifecycle_key
-                        and final_lifecycle["phase"]==phase_before,
+                same_controller = (final_key == lifecycle_key
+                                   and self.previous is not None
+                                   and self.previous[0][:2] == lifecycle_key)
+                # Withhold the torn sample, but keep the last accepted epoch
+                # only for a verified pause-state transition on the same core.
+                # Never advance committed frame/identity from a rejected row.
+                preserve_epoch = (same_controller and prior is not None
+                                  and self.previous[0] == prior[0]
+                                  and self.previous[1] >= prior[1]
+                                  and self.generation == prior_generation
+                                  and final_lifecycle["phase"] in
+                                  ("playing", "paused", "playing_pause_unknown")
+                                  and final_lifecycle["phase"] != phase_before)
+                require(same_controller and final_lifecycle["phase"]==phase_before,
                         "lifecycle_transition_during_sample")
                 captured=self.clock()
                 sampled=row["stage"]["fixed_frame"]["sampled_ms"]
@@ -339,7 +352,8 @@ class Reader:
                 row["lifecycle_observation"]=lifecycle_observation
         except (Unavailable, OSError, ValueError, UnicodeError, struct.error,
                 subprocess.SubprocessError, IndexError,KeyError) as exc:
-            self.previous = None
+            self.previous = prior if preserve_epoch else None
+            self.generation = prior_generation
             self.scheduler_binding = None
             reason = str(exc) if isinstance(exc, (Unavailable,LifecycleError)) else "transport_or_decode_failure"
             result = {"version": 1, "source": "en37.7.41-readonly-experimental",

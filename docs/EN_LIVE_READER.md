@@ -14,8 +14,9 @@ ownership. Every sample checks binding consistency and a stable logical
 frame. It emits JSONL, with only the validated plain fields: fixed_frame,
 game_time_s, total_enemies. Missing fields/collections are unknown, not zero
 or empty. An invalid or expired sample emits unavailable with no old values.
-A local observation epoch changes on root change, frame regression or a
-failed sample; it is not an authoritative game battle identifier. The generated reader_session_id distinguishes invocations.
+A local observation epoch changes on root change, frame regression or an
+unverified discontinuity; a verified pause-state transition alone does not
+reset an established epoch. It is not an authoritative game battle identifier. The generated reader_session_id distinguishes invocations.
 
 Run from repository root on the existing verified process:
 
@@ -435,3 +436,20 @@ active performance, actual pause/completion and next-battle recovery
 remain unverified. User reported a naturally escaped enemy in a battle
 that had already ended; no corresponding counter observation captured.
 Do not infer a nonzero counter reading from that report.
+
+
+### Pause-state transition identity regression
+
+Live user-controlled practice captures reproduced a mid-sample pause/resume
+transition that discarded the row correctly but reset the reader epoch.
+Keep the last accepted identity/frame only when both lifecycle observations
+verify the same controller/native identity, the core identity (including
+scheduler and resource) matches the last accepted core, the frame has not
+regressed, and both phases are active (playing, paused, or pause unknown).
+The rejected row still has no battlefield values or battle ID. Its tentative
+generation/frame is not committed; the next valid row can reuse the previous
+epoch. All other failures remain conservative discontinuities; verified
+completion, teardown, new preparation and outside-battle clear continuity.
+This does not prove continuity over arbitrary missing observations or
+process restarts. Four synthetic regressions cover mid-sample pause/resume,
+frame regression, real exit and changed core.
