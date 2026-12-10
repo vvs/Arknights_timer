@@ -25,6 +25,20 @@ class InspectorTests(unittest.TestCase):
     def test_html_script_escape(self):
         s=render({"records":[{"name":"</script><script>bad()</script>"}],"maps":{}},"fixture")
         self.assertNotIn("</script><script>bad()",s)
+    def test_duplicate_observation_rejected(self):
+        row=self.fixture()
+        row["reader_session_id"]="session"
+        with self.assertRaisesRegex(ValueError,"duplicate recording observation"):
+            build_payload([row,row],{"levels":{}},self.catalog())
+    def test_distinct_sessions_keep_same_sequence(self):
+        a,b=self.fixture(),self.fixture()
+        a["reader_session_id"]="a"
+        b["reader_session_id"]="b"
+        payload=build_payload([a,b],{"levels":{}},self.catalog())
+        self.assertEqual([r["session"] for r in payload["records"]],["a","b"])
+    def test_data_placeholder_not_replaced(self):
+        s=render({"records":[{"name":"__DIGEST__"}],"maps":{}},"fixture")
+        self.assertIn('"name":"__DIGEST__"',s)
     def test_empty_recording(self):
         with self.assertRaises(ValueError):build_payload([],{"levels":{}},self.catalog())
 if __name__=="__main__":unittest.main()

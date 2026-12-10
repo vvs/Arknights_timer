@@ -147,3 +147,30 @@ No independent visual membership/position verification or stable instance
 identity yet. Future work: tighter batch confirmation, entity position and
 visible status validation; no protected counters, gameplay inputs, or MAA
 integration in this slice.
+
+## Offline battlefield recording inspector
+
+`tools/game_update/en_battlefield_inspector.py` generates a standalone HTML
+viewer from a hash-pinned JSONL recording, static map catalog and static
+identity catalog. It never reads the device. Run with `--help` for the six
+input path/digest arguments and output path.
+
+The viewer provides manual screenshot comparison, navigation and an optional
+skip-unavailable filter. Select a screenshot, manually confirm its alignment
+with the selected observation, select a unit member, then click a reference
+map tile. Each annotation is bound to the recording, observation, session,
+battle, unit frame, domain and sample-local member index. Navigation resets
+selection and alignment. The exported JSON explicitly labels coordinates as
+manual screenshot annotations, with user-asserted rather than independently
+verified alignment. It is not a live-data or MAA input contract. No recorded
+coordinates are invented, no annotation is automatically propagated between
+observations, and no durable entity identities are inferred. Screenshot files
+stay local to the browser. The browser does not persist annotations across
+reload; export before closing.
+
+The v2 generated viewer was exercised in an isolated headless Edge profile:
+navigation to the last accepted observation, 88 map cells, annotation gating,
+manual tile selection and marker rendering, provenance in the export document,
+no marker leakage into other samples, return to annotated sample, clearing,
+and skipping unavailable samples. This is a UI smoke test with a dummy image,
+not verification of actual screenshot alignment or game coordinates.
