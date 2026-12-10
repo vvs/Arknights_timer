@@ -270,9 +270,10 @@ def decode_clock(frame_raw, fp_raw, float_raw, delta_raw):
 
 
 class Reader:
-    def __init__(self, io, binding, clock=monotonic_ms, stage_index=None):
+    def __init__(self, io, binding, clock=monotonic_ms, stage_index=None, units=False):
         self.io, self.b, self.clock = io, binding, clock
         self.stage_index = stage_index
+        self.units = units
         self.klass = int(binding["class_address"], 16)
         self.sf = int(binding["static_fields_address"], 16)
         self.signature = struct.pack("<QQ", *(int(x, 16) for x in binding["metadata_name_pointers"]))
@@ -356,6 +357,16 @@ class Reader:
         frame, fp, sec, delta = decode_clock(*data[:4])
         total = struct.unpack("<i", data[4])[0]
         require(0 <= total <= 10000, "total_invalid")
+        unit_observation = None
+        if self.units:
+            from tools.game_update.en_unit_observation import collect, UnitReadError
+            try:
+                unit_observation = collect(io,obj,self.slot,self.sf,guards,before,self.clock)
+            except (UnitReadError, Unavailable) as exc:
+                unit_observation = {"status":"unavailable","reason":str(exc)}
+            except (ValueError, OSError, UnicodeError, struct.error,
+                    subprocess.SubprocessError, IndexError):
+                unit_observation = {"status":"unavailable","reason":"unit_validation_failed"}
         require(io.identity() == self.b["process"], "process_identity_changed")
         captured = self.clock()
         require(captured >= sampled >= started, "clock_regressed")
@@ -383,6 +394,8 @@ class Reader:
             reference = self.stage_index.get(resource)
             if reference is not None:
                 result["stage_reference"] = dict(reference)
+        if unit_observation is not None:
+            result["unit_observation"] = unit_observation
         return result
 
     def _level_binding(self, obj):
@@ -409,6 +422,7 @@ def main():
     p.add_argument("--memsrv", help="source-built native helper binary")
     p.add_argument("--memsrv-sha256", help="independently pinned helper digest")
     p.add_argument("--stage-table", help="pinned EN stage table for resource resolution")
+    p.add_argument("--units", action="store_true", help="experimental unit collection identities")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--hz", type=float, default=5)
     a = p.parse_args()
@@ -424,7 +438,8 @@ def main():
         else:
             io = AdbReadOnly(a.adb, a.serial)
         stage_index = load_stage_index(a.stage_table) if a.stage_table else None
-        reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index)
+        require(not a.units or bool(a.memsrv), "units_require_native_transport")
+        reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index, units=a.units)
         for i in range(a.samples):
             start = time.monotonic()
             row = reader.sample()

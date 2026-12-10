@@ -1,0 +1,145 @@
+import struct
+import unittest
+
+from tools.game_update.en_unit_observation import collect, UnitReadError
+from tools.game_update.en_observation_profile import OFFSET, PROFILE
+
+
+def q(n):
+    return struct.pack("<Q", n)
+
+
+def i(n):
+    return struct.pack("<i", n)
+
+
+class Fixture:
+    def __init__(self):
+        self.data = {}
+        self.classes = {}
+        self.clock_value = 0
+        self.change = None
+        self.o = {k:v["offset"] for k,v in PROFILE["unit_candidate_fields"].items()}
+        self.controller = 0x1000
+        self.manager = 0x2000
+        self.static = 0x3000
+        self.slot = 0x4000
+        self.data[self.slot,8] = q(self.controller)
+        self.data[self.static+OFFSET["clock_frame"],4] = i(10)
+        self.setptr(self.controller+self.o["controller_unit_manager"],self.manager)
+        self.object(self.manager,0x5100,("UnitManager","Torappu.Battle"))
+        self.container("manager_characters",0x6000,0x7000,[0x8000,0x8100])
+        self.container("manager_enemies",0x6100,0x7100,[0x8200,0x8300])
+        self.entity(0x8000,0x5200,"Character","char_fixture")
+        self.entity(0x8100,0x5300,"Token","token_fixture")
+        self.setptr(0x5300+OFFSET["class_parent"],0x5200)
+        self.entity(0x8200,0x5400,"Enemy","enemy_fixture")
+        self.entity(0x8300,0x5400,"Enemy","enemy_fixture")
+
+    def setptr(self,addr,value):
+        self.data[addr,8] = q(value)
+
+    def object(self,addr,klass,name):
+        self.setptr(addr,klass)
+        self.classes[klass] = name
+
+    def container(self,field,container,array,members):
+        o=self.o
+        self.setptr(self.manager+o[field],container)
+        self.object(container,0x5500,("UnorderedArray`1","Torappu"))
+        self.setptr(container+o["unordered_items"],array)
+        self.data[container+o["unordered_count"],4]=i(len(members))
+        self.object(array,0x5600,("Unit[]","Torappu.Battle"))
+        self.data[array+o["array_length"],8]=q(32)
+        if members:
+            self.data[array+o["array_items"],8*len(members)]=b"".join(q(x) for x in members)
+
+    def entity(self,addr,klass,name,id):
+        self.object(addr,klass,(name,"Torappu.Battle"))
+        string = addr+0x10000
+        self.setptr(addr+self.o["entity_id"],string)
+        self.object(string,0x5700,("String","System"))
+        raw=id.encode("utf-16-le")
+        self.data[string+OFFSET["string_length"],4]=i(len(id))
+        self.data[string+OFFSET["string_data"],len(raw)]=raw
+
+    def read(self,addr,size):
+        return self.data[addr,size]
+
+    def read_many(self,req):
+        if self.change:
+            self.change()
+        return [self.read(*r) for r in req]
+
+    def class_identity(self,k):
+        return self.classes[k]
+
+    def clock(self):
+        self.clock_value+=10
+        return self.clock_value
+
+    def collect(self):
+        return collect(self,self.controller,self.slot,self.static,
+                       [(self.slot,8)],[q(self.controller)],self.clock)
+
+
+class UnitObservationTests(unittest.TestCase):
+    def test_duplicates_and_token_preserved(self):
+        f=Fixture()
+        x=f.collect()
+        self.assertEqual(x["status"],"candidate_observed")
+        self.assertEqual(x["identity_scope"],"sample_only")
+        self.assertEqual(x["collections"]["allies"]["entities"][1]["type_id"],"token_fixture")
+        enemies=x["collections"]["enemies"]
+        self.assertEqual(enemies["count"],2)
+        self.assertEqual([e["type_id"] for e in enemies["entities"]],["enemy_fixture"]*2)
+        self.assertNotEqual(enemies["entities"][0]["sample_member_index"],enemies["entities"][1]["sample_member_index"])
+
+    def test_empty_collection(self):
+        f=Fixture()
+        f.container("manager_enemies",0x6100,0x7100,[])
+        x=f.collect()["collections"]["enemies"]
+        self.assertEqual(x["count"],0)
+        self.assertEqual(x["entities"],[])
+        self.assertEqual(x["membership"],"complete")
+
+    def test_duplicate_pointer_rejected(self):
+        f=Fixture()
+        f.container("manager_enemies",0x6100,0x7100,[0x8200,0x8200])
+        with self.assertRaisesRegex(UnitReadError,"unit_membership_invalid"):
+            f.collect()
+
+    def test_invalid_capacity_rejected(self):
+        f=Fixture()
+        f.data[0x7100+f.o["array_length"],8]=q(1)
+        with self.assertRaisesRegex(UnitReadError,"unit_array_capacity_invalid"):
+            f.collect()
+
+    def test_changed_member_count_rejected(self):
+        f=Fixture()
+        f.change=lambda: f.data.__setitem__((0x6100+f.o["unordered_count"],4),i(1))
+        with self.assertRaisesRegex(UnitReadError,"unit_binding_changed"):
+            f.collect()
+
+    def test_frame_change_rejected(self):
+        f=Fixture()
+        f.change=lambda: f.data.__setitem__((f.static+OFFSET["clock_frame"],4),i(11))
+        with self.assertRaisesRegex(UnitReadError,"unit_frame_changed"):
+            f.collect()
+
+    def test_wrong_token_ancestor_not_decoded(self):
+        f=Fixture()
+        f.setptr(0x5300+OFFSET["class_parent"],0x5300)
+        a=f.collect()["collections"]["allies"]
+        self.assertEqual(a["identity_coverage"],"partial")
+        self.assertNotIn("type_id",a["entities"][1])
+
+    def test_collection_root_change_rejected(self):
+        f=Fixture()
+        f.change=lambda: f.setptr(f.slot,0x9999)
+        with self.assertRaisesRegex(UnitReadError,"unit_binding_changed"):
+            f.collect()
+
+
+if __name__ == "__main__":
+    unittest.main()

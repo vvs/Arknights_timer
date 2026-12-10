@@ -95,6 +95,48 @@
   "limitations": [
     "Only named fields in this profile are enabled.",
     "Runtime checked means observed in current EN build, not full semantic or lifecycle validation.",
-    "No protected counter fields, RNG, network data or unverified entity fields."
-  ]
+    "No protected counter fields, RNG, network data; experimental unit fields are separate from validated core fields."
+  ],
+  "unit_candidate_fields": {
+    "controller_unit_manager": {
+      "offset": 688,
+      "encoding": "pointer",
+      "evidence": "extracted_runtime_checked"
+    },
+    "manager_characters": {
+      "offset": 24,
+      "encoding": "pointer",
+      "evidence": "extracted_runtime_checked"
+    },
+    "manager_enemies": {
+      "offset": 32,
+      "encoding": "pointer",
+      "evidence": "extracted_runtime_checked"
+    },
+    "unordered_items": {
+      "offset": 16,
+      "encoding": "pointer",
+      "evidence": "upstream_candidate"
+    },
+    "unordered_count": {
+      "offset": 32,
+      "encoding": "i32",
+      "evidence": "upstream_candidate"
+    },
+    "array_length": {
+      "offset": 24,
+      "encoding": "u64",
+      "evidence": "upstream_candidate"
+    },
+    "array_items": {
+      "offset": 32,
+      "encoding": "pointer_array",
+      "evidence": "upstream_candidate"
+    },
+    "entity_id": {
+      "offset": 304,
+      "encoding": "pointer",
+      "evidence": "extracted_candidate"
+    }
+  }
 }

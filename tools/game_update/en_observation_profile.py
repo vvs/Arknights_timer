@@ -25,6 +25,18 @@ def load_profile(path=PROFILE_PATH):
         if (type(field["offset"]) is not int or not 0 <= field["offset"] <= 4096
                 or field["evidence"] not in ("runtime_checked", "extracted_runtime_checked")):
             raise ValueError("unsupported field definition")
+    unit_fields = data["unit_candidate_fields"]
+    expected_unit_fields = {
+        "controller_unit_manager", "manager_characters", "manager_enemies",
+        "unordered_items", "unordered_count", "array_length", "array_items", "entity_id",
+    }
+    if set(unit_fields) != expected_unit_fields:
+        raise ValueError("unexpected unit candidate definitions")
+    for field in unit_fields.values():
+        if (type(field["offset"]) is not int or not 0 <= field["offset"] <= 4096
+                or field["evidence"] not in ("extracted_runtime_checked",
+                                              "upstream_candidate", "extracted_candidate")):
+            raise ValueError("invalid unit candidate definition")
     return data, hashlib.sha256(raw).hexdigest()
 
 

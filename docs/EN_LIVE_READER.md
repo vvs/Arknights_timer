@@ -121,3 +121,29 @@ from the live JSONL stream and not deployed to MAA.
     python -m tools.game_update.en_stage_context <pinned-phantom-levels> <research-output.json>
 
 This step is entirely offline and does not connect to MuMu or interrupt farming.
+
+## Experimental unit membership and plain IDs
+
+Add `--units` to the native reader command to enable the candidate unit
+observation domain. It follows the exact EN BattleController/UnitManager
+fields and separately labeled upstream candidate array-layout definitions.
+Container classes, array bounds, unique non-null member pointers, object
+classes and strings are checked. Token inheritance must be verified before
+reading its inherited plain ID. A final same-frame confirmation re-reads
+roots, headers, members and IDs. Unit-domain rejection does not replace
+otherwise valid core observations. The unit frame can differ from the core
+frame; both timestamps remain explicit. No claim that membership equals
+visible/alive entities, and sample-local indices are not durable instance
+IDs. The output is experimental and separate from the validated contract.
+
+Actual live IS tests during MAA farming: first pass accepted 67/100 unit
+samples; after class-identity caching and Token ancestry checks, 58/100
+accepted, 40 frame-change and 2 binding-change rejections. Core observations
+100/100 in both tests. Second median full sample 109.5 ms. Captured Fang,
+Wang, Degenbrecher, Kroos, Blue Poison, Reserve Operator - Melee, enemies,
+and `token_10064_wang_stone1` (six separate members in one sample). IDs are
+plain game strings; names may be resolved against pinned static data.
+No independent visual membership/position verification or stable instance
+identity yet. Future work: tighter batch confirmation, entity position and
+visible status validation; no protected counters, gameplay inputs, or MAA
+integration in this slice.
