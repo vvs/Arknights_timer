@@ -62,6 +62,13 @@ def load_profile(path=PROFILE_PATH):
         "data_is_token":144,"card_infinite":476,
     }:
         raise ValueError("unsupported counter candidate fields")
+    if data["lifecycle_candidate_fields"] != {
+        "loaded":512,"result":536,"pause_state":624,"pause_keys":16,"listset_items":16,"list_count":24,
+    } or data["lifecycle_enums"] != {
+        "state":{"0":"initializing","1":"preparing","2":"playing","3":"finished"},
+        "result":{"0":"not_yet","1":"win","2":"lose"},
+    }:
+        raise ValueError("unsupported lifecycle profile")
     return data, hashlib.sha256(raw).hexdigest()
 
 

@@ -371,3 +371,47 @@ all100 attempts, so final class restriction and combined latency have
 not yet been verified on an active battle. No game inputs or helper
 persistence. I1 first readings and HUD corroboration achieved; full
 acceptance remains open until those limitations are addressed.
+
+### P6-I1 combined active verification (Dec 10)
+
+The finalized counter reader, including the tightened nested TokenCard
+class check, was subsequently exercised with units, tiles, details and
+plain attributes enabled (extended cached stats disabled). Active IS
+resource Obt/Roguelike/RO1/level_rogue1_5-4:150/150 core,148/150 counter,
+141/150 both unit and counter domains accepted; two counter binding
+rejections, median combined172ms among accepted counter rows. All eleven
+counter candidates available in each accepted counter domain; DP3-42,
+lives11, limit7, occupied5-7, available0-2, finished/killed and valid
+counts12-20, missed0, Stone stock1/4/5/6/7/8. Counter frame minus unit
+frame0-5 among rows accepting both domains. Preserve separate timestamps;
+no claim atomic combined snapshot. Nonzero escaped count and distinction
+of raw/valid counters remain externally unverified. No deliberate leaks
+or game inputs to manufacture test cases.
+
+## P6-I2: controller lifecycle candidates
+
+Optional --lifecycle enables guarded controller observations before and
+after a battlefield sample. Exact EN metadata confirms controller state
+enum NONE=0, INITED_BUT_NOT_START=1, PLAYING=2, FINISHED=3 and result
+NOT_YET=0, WIN=1, LOSE=2; loaded flag is a declared boolean. Outside battle
+means a verified null controller slot, not a particular navigation scene.
+The playing/paused distinction uses the upstream pause-key collection
+interpretation with class and count checks; a failed pause binding is
+playing_pause_unknown, never an assumed unpaused state. The generic
+container layout and actual paused behavior remain candidate evidence.
+Do not infer pause from a stationary clock. Non-playing states and a
+transition during acquisition suppress battlefield domains. The reader
+epoch also includes the resource identity, and a counter frame preceding
+the stage/unit frame is rejected. Conservative discontinuity behavior
+may split one true battle into multiple reader epochs; these are not
+authoritative engine battle identifiers. No automatic process rediscovery.
+
+First live lifecycle-only (core plus lifecycle) run on resource
+Obt/Roguelike/RO1/level_rogue1_5-3:250/250 playing observations,
+pause_key_count0 throughout, one reader epoch, median full188ms,
+wall51.125s. No actual pause, completion or next battle in this interval.
+Seven synthetic regression tests cover preparation, active, pause/resume,
+completion, null slot, next battle, stationary clock, unknown pause,
+mid-sample completion, torn null slot, invalid enum and process mismatch.
+Live transition/paused validation and full combined lifecycle latency
+remain outstanding. Keep I1 nonzero missed verification open as well.

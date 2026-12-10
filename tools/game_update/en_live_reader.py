@@ -20,6 +20,7 @@ import uuid
 from tools.game_update.en_observation_profile import (
     PROFILE, PROFILE_DIGEST, OFFSET, valid_resource, load_stage_index,
 )
+from tools.game_update.en_lifecycle import observe as observe_lifecycle, LifecycleError
 
 PACKAGE = PROFILE["package"]
 VERSION = PROFILE["version"]
@@ -284,7 +285,7 @@ def decode_clock(frame_raw, fp_raw, float_raw, delta_raw):
 
 class Reader:
     def __init__(self, io, binding, clock=monotonic_ms, stage_index=None, units=False, unit_tiles=False, unit_details=False,
-                 unit_attributes=False, cached_stats=False, counters=False):
+                 unit_attributes=False, cached_stats=False, counters=False, lifecycle=False):
         self.io, self.b, self.clock = io, binding, clock
         self.stage_index = stage_index
         self.units = units
@@ -293,6 +294,7 @@ class Reader:
         self.unit_attributes = unit_attributes
         self.cached_stats = cached_stats
         self.counters = counters
+        self.lifecycle = lifecycle
         self.klass = int(binding["class_address"], 16)
         self.sf = int(binding["static_fields_address"], 16)
         self.signature = struct.pack("<QQ", *(int(x, 16) for x in binding["metadata_name_pointers"]))
@@ -312,18 +314,44 @@ class Reader:
     def sample(self):
         self.sequence += 1
         started = self.clock()
+        lifecycle_observation = None
         try:
+            if self.lifecycle:
+                lifecycle_key,lifecycle_observation = observe_lifecycle(self)
+                require(lifecycle_observation["phase"] in ("playing","paused","playing_pause_unknown"),
+                        "lifecycle_not_playing")
             row = self._sample(started)
+            if self.lifecycle:
+                final_key,final_lifecycle = observe_lifecycle(self)
+                phase_before=lifecycle_observation["phase"]
+                lifecycle_observation=final_lifecycle
+                require(final_key==lifecycle_key
+                        and final_lifecycle["phase"]==phase_before,
+                        "lifecycle_transition_during_sample")
+                captured=self.clock()
+                sampled=row["stage"]["fixed_frame"]["sampled_ms"]
+                require(0<=captured-sampled<=250,"sample_expired")
+                row["captured_ms"]=captured
+                row["sample_duration_ms"]=captured-started
+                row["observation_age_bound_ms"]=captured-sampled
+                row["lifecycle_observation"]=lifecycle_observation
         except (Unavailable, OSError, ValueError, UnicodeError, struct.error,
-                subprocess.SubprocessError, IndexError) as exc:
+                subprocess.SubprocessError, IndexError,KeyError) as exc:
             self.previous = None
             self.scheduler_binding = None
-            reason = str(exc) if isinstance(exc, Unavailable) else "transport_or_decode_failure"
-            return {"version": 1, "source": "en37.7.41-readonly-experimental",
+            reason = str(exc) if isinstance(exc, (Unavailable,LifecycleError)) else "transport_or_decode_failure"
+            result = {"version": 1, "source": "en37.7.41-readonly-experimental",
                     "reader_session_id": self.session,
                     "sequence": self.sequence, "captured_ms": self.clock(),
                     "battle_id": None, "status": "unavailable", "reason": reason,
                     "stage": {}, "collections": {}}
+            if self.lifecycle:
+                # A failed post-check must not publish the earlier phase as current.
+                if reason=="lifecycle_not_playing" or reason=="lifecycle_transition_during_sample":
+                    result["lifecycle_observation"]=lifecycle_observation
+                else:
+                    result["lifecycle_observation"]={"status":"unavailable","reason":reason}
+            return result
         return row
 
     def _sample(self, started):
@@ -376,7 +404,7 @@ class Reader:
         frame, fp, sec, delta = decode_clock(*data[:4])
         total = struct.unpack("<i", data[4])[0]
         require(0 <= total <= 10000, "total_invalid")
-        key = (obj, q(6), sched)
+        key = (obj, q(6), sched, resource)
         next_generation = self.generation + int(self.previous is None or self.previous[0] != key or frame < self.previous[1])
         unit_observation = None
         if self.units:
@@ -403,6 +431,7 @@ class Reader:
             from tools.game_update.en_battle_counters import collect as collect_counters, CounterError
             try:
                 counter_observation = collect_counters(io,obj,sched,self.sf,guards,before,self.clock)
+                require(counter_observation["frame"]>=frame,"counter_frame_regressed")
             except (CounterError,Unavailable) as exc:
                 counter_observation = {"status":"unavailable","reason":str(exc)}
             except (ValueError,OSError,UnicodeError,struct.error,subprocess.SubprocessError,IndexError,KeyError):
@@ -468,6 +497,7 @@ def main():
     p.add_argument("--unit-attributes", action="store_true", help="experimental plain location/direction/finish/max-SP fields")
     p.add_argument("--cached-stats", action="store_true", help="experimental current SP and cached combat stats")
     p.add_argument("--counters", action="store_true", help="experimental independently guarded battlefield counters")
+    p.add_argument("--lifecycle", action="store_true", help="experimental explicit controller lifecycle checks")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--hz", type=float, default=5)
     a = p.parse_args()
@@ -491,7 +521,7 @@ def main():
         require(not a.counters or bool(a.memsrv), "counters_require_native_transport")
         reader = Reader(io, load_binding(a.binding, a.sha256), stage_index=stage_index,
                         units=a.units, unit_tiles=a.unit_tiles, unit_details=a.unit_details,
-                        unit_attributes=a.unit_attributes, cached_stats=a.cached_stats, counters=a.counters)
+                        unit_attributes=a.unit_attributes, cached_stats=a.cached_stats, counters=a.counters, lifecycle=a.lifecycle)
         for i in range(a.samples):
             start = time.monotonic()
             row = reader.sample()
