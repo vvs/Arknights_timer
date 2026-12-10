@@ -87,9 +87,10 @@ class AdbReadOnly:
 
     def identity(self):
         # Query PID, start ticks and boot ID in one read-only shell round trip.
-        lines = self.text("shell", f'p=$(pidof {PACKAGE}) && [ -n "$p" ] && '
+        lines = self.text("shell", f'p=$(pidof {PACKAGE}); '
+                          'if [ -z "$p" ]; then echo process_unavailable; else '
                           'printf "%s\n" "$p" && cat "/proc/$p/stat" '
-                          '&& cat /proc/sys/kernel/random/boot_id').splitlines()
+                          '&& cat /proc/sys/kernel/random/boot_id; fi').splitlines()
         require(len(lines) == 3 and lines[0].isdecimal(), "process_unavailable")
         pid, stat, boot = lines
         require(stat.startswith(pid + " ("), "process_identity_changed")
@@ -100,12 +101,9 @@ class AdbReadOnly:
         self.verify_build()
         require(self.identity() == expected, "process_identity_changed")
         self.pid = expected["pid"]
-        self.regions = []
-        for line in self.text("shell", "cat", f"/proc/{self.pid}/maps").splitlines():
-            p = line.split(maxsplit=5)
-            if len(p) >= 5 and p[1].startswith("r"):
-                start, end = (int(x, 16) for x in p[0].split("-"))
-                self.regions.append((start, end))
+        from tools.game_update.en_binding import parse_maps
+        self.mapping_rows = parse_maps(self.text("shell", "cat", f"/proc/{self.pid}/maps").splitlines())
+        self.regions = [(s,e) for s,e,mode,_,_ in self.mapping_rows if mode.startswith("r")]
 
     def read_many(self, requests):
         require(0 < len(requests) <= 64, "read_count_limit")
@@ -202,6 +200,31 @@ class MemsrvReadOnly(AdbReadOnly):
         return tuple(raw.split(b"\0",1)[0].decode("ascii")
                      for raw in self.read_many([(name,96),(ns,96)]))
 
+    def metadata_digest(self):
+        from tools.game_update.en_binding import METADATA_PATH
+        return self.text("shell", "sha256sum "+shlex.quote(METADATA_PATH),
+                         timeout=30).split()[0]
+
+    def find_controller_signature(self, addr, size, signature):
+        """Fixed metadata signature only; return hit addresses, never memory bytes."""
+        from tools.game_update.en_binding import metadata_signature, CHUNK, MAX_HITS
+        require(signature==metadata_signature(self.mapping_rows)
+                and 0<size<=CHUNK+15
+                and any(s<=addr and addr+size<=e and mode=="rw-p"
+                        and path=="[anon:scudo:primary]"
+                        for s,e,mode,_,path in self.mapping_rows),
+                "binding_scan_scope_invalid")
+        require(self.sock is not None,"native_channel_closed")
+        try:
+            self.sock.sendall(struct.pack("<QQQII",0xffffffffffffffff,addr,size,1,16)+signature)
+            count=struct.unpack("<q",self._exact(8))[0]
+            require(0<=count<=MAX_HITS,"binding_candidate_limit")
+            return struct.unpack("<"+"Q"*count,self._exact(count*8))
+        except (Unavailable,OSError,struct.error):
+            self.sock.close()
+            self.sock=None
+            raise
+
     def _exact(self, size):
         out = bytearray()
         while len(out) < size:
@@ -285,6 +308,12 @@ def decode_clock(frame_raw, fp_raw, float_raw, delta_raw):
 class Reader:
     def __init__(self, io, binding, clock=monotonic_ms, stage_index=None, units=False, unit_tiles=False, unit_details=False,
                  unit_attributes=False, cached_stats=False, counters=False, lifecycle=False):
+        automatic = binding is None
+        if automatic:
+            from tools.game_update.en_binding import discover
+            expected=io.identity()
+            io.bind(expected)
+            binding=discover(io,expected)
         self.io, self.b, self.clock = io, binding, clock
         self.stage_index = stage_index
         self.units = units
@@ -302,7 +331,8 @@ class Reader:
         self.generation = 0
         self.previous = None
         self.scheduler_binding = None
-        self.io.bind(binding["process"])
+        if not automatic:
+            self.io.bind(binding["process"])
         require(self.io.class_identity(self.klass) == ("BattleController", "Torappu.Battle"),
                 "class_identity_mismatch")
         self.parent = self.io.ptr(self.klass + OFFSET["class_parent"])
@@ -505,8 +535,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--adb", required=True)
     p.add_argument("--serial", required=True)
-    p.add_argument("--binding", required=True)
-    p.add_argument("--sha256", required=True)
+    p.add_argument("--binding")
+    p.add_argument("--sha256")
+    p.add_argument("--discover-binding", action="store_true",
+                   help="resolve only the pinned EN controller metadata binding")
     p.add_argument("--memsrv", help="source-built native helper binary")
     p.add_argument("--memsrv-sha256", help="independently pinned helper digest")
     p.add_argument("--stage-table", help="pinned EN stage table for resource resolution")
@@ -527,6 +559,10 @@ def main():
         require(1 <= a.samples <= 300 and math.isfinite(a.hz) and 1 <= a.hz <= 10,
                 "bounded_polling_required")
         require(bool(a.memsrv) == bool(a.memsrv_sha256), "helper_and_digest_required")
+        require((a.discover_binding and not a.binding and not a.sha256
+                 and a.managed and a.memsrv and a.lifecycle)
+                or (not a.discover_binding and a.binding and a.sha256),
+                "binding_mode_invalid")
         if a.memsrv:
             require(a.samples / a.hz <= 60, "native_session_limit")
         def transport_factory():
@@ -541,7 +577,7 @@ def main():
         require(not a.cached_stats or a.unit_attributes, "cached_stats_require_attributes")
         require(not a.counters or bool(a.memsrv), "counters_require_native_transport")
         def binding_provider():
-            return load_binding(a.binding, a.sha256)
+            return None if a.discover_binding else load_binding(a.binding, a.sha256)
         def reader_factory(transport, binding):
             return Reader(transport, binding, stage_index=stage_index,
                           units=a.units, unit_tiles=a.unit_tiles, unit_details=a.unit_details,
@@ -549,7 +585,8 @@ def main():
                           counters=a.counters, lifecycle=a.lifecycle)
         if a.managed:
             from tools.game_update.en_connection import ConnectionSupervisor
-            io = ConnectionSupervisor(transport_factory, binding_provider, reader_factory)
+            io = ConnectionSupervisor(transport_factory, binding_provider, reader_factory,
+                                      readiness_wait=45 if a.discover_binding else 0)
             reader = io
         else:
             io = transport_factory()

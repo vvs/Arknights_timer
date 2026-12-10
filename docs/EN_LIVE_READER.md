@@ -482,3 +482,43 @@ restart rediscovery. No game restart, privilege escalation or MAA integration.
 
 Run with the existing arguments plus --managed. Run regression tests:
     python -m unittest tools.game_update.test_en_connection -v
+
+
+### P6-I3: narrow automatic binding resolution
+
+The optional --managed --discover-binding --lifecycle mode requires the
+existing pinned native helper and explicit emulator serial. Do not supply
+--binding or --sha256 in this mode. Exact installed APK checks remain.
+The resolver uses the pinned EN metadata SHA-256, verified file mapping,
+and the two exact metadata string offsets for BattleController. It searches
+only the known scudo primary allocator mappings for that one class signature.
+No arbitrary search interface, raw memory dumps, instance enumeration, or
+game input is introduced. Search work is capped at 512 MiB of selected
+mapping ranges, 8 MiB chunks with boundary overlap, 32 candidate hits and
+a 15-second scan deadline checked between requests. Existing native helper
+timeouts still apply. The upstream scan protocol does not report partial
+read coverage: uniqueness is limited to returned, structurally validated
+candidates, not a proof of exhaustive process coverage. Missing, invalid
+or ambiguous candidates fail closed. Verify metadata strings, class and
+parent identities, static fields, singleton slot, stable structural
+bindings and unchanged process identity before handing the result to the
+existing guarded reader. The normal per-sample guards remain unchanged.
+
+Discovery mode separates process/readiness retries from the three charged
+connection attempts. Missing/uninitialized process or mapping may be
+retried at five-second intervals for up to 45 seconds (at most nine failed
+readiness attempts per outage). Cleanup must succeed before reconnecting.
+Explicit compatibility or candidate ambiguity errors block rather than
+repeat discovery. The elapsed limits are checked between operations, not
+hard real-time deadlines, and the original bounded CLI sample count applies.
+No automatic app/device restart, privilege escalation, new persistent
+service, or MAA integration.
+
+Live startup without any existing binding file succeeded on the selected
+test emulator (15/15 connected, outside battle). An observer-only socket
+fault-injection test independently resolved the binding twice, connected
+on attempt 2 after backoff, used a new reader session, and retained no
+battlefield data during disconnect. Actual game-process restart and emulator
+restart recovery still require user-controlled live tests. The known
+metadata path and allocator layout are intentionally version/environment
+specific; do not broaden them automatically on failure.

@@ -132,3 +132,46 @@ class SupervisorTests(unittest.TestCase):
         self.s.binding_provider=invalid
         self.assertEqual(self.s.sample()["reason"],"binding_digest_mismatch")
         self.assertEqual(self.transports,[])
+
+    def test_readiness_wait_does_not_exhaust_transport_budget(self):
+        self.s.readiness_wait=45
+        first=self.s.sample()
+        self.readers[0].reason="process_unavailable"
+        self.assert_unavailable(self.s.sample())
+        self.failure="process_unavailable"
+        for t in (1,6,11,16,21):
+            self.now=t
+            self.assert_unavailable(self.s.sample())
+            self.assertEqual(self.s.charged_attempts,1)
+            self.assertIsNone(self.s.terminal)
+        self.failure=None
+        self.binding=2
+        self.now=26
+        recovered=self.s.sample()
+        self.assertEqual(recovered["status"],"observed")
+        self.assertNotEqual(first["battle_id"],recovered["battle_id"])
+        self.assertEqual(recovered["connection_attempt"],7)
+        self.assertEqual(self.s.charged_attempts,2)
+        self.assertTrue(all(x.closed==1 for x in self.transports[:-1]))
+
+    def test_readiness_deadline_blocks_additional_attempts(self):
+        self.s.readiness_wait=10
+        self.failure="binding_not_ready"
+        self.assert_unavailable(self.s.sample())
+        self.now=5
+        self.assert_unavailable(self.s.sample())
+        self.now=10
+        self.assertEqual(self.s.sample()["reason"],
+                         "connection_readiness_budget_exhausted")
+        self.assertEqual(len(self.transports),2)
+
+    def test_readiness_cleanup_failure_still_blocks(self):
+        self.s.readiness_wait=45
+        def reader(io,binding):
+            io.fail_cleanup=True
+            raise Unavailable("binding_not_ready")
+        self.s.reader_factory=reader
+        self.assertEqual(self.s.sample()["reason"],"connection_cleanup_failed")
+        self.now=5
+        self.assert_unavailable(self.s.sample())
+        self.assertEqual(len(self.transports),1)
