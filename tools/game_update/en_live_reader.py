@@ -1,7 +1,8 @@
 """Bounded read-only EN37.7.41 clock/total-enemy observation, no game actions.
 
 Requires a previously verified process-specific binding; no heap discovery,
-helper installation, privilege changes, protected-counter decoding or writes.
+game-memory writes, privilege changes or protected-counter decoding.
+Optional native transport temporarily deploys a hash-pinned upstream helper.
 """
 import argparse
 import hashlib
@@ -11,6 +12,7 @@ from pathlib import Path
 import re
 import shlex
 import struct
+import socket
 import subprocess
 import time
 import uuid
@@ -48,6 +50,8 @@ def load_binding(path, digest):
 
 
 class AdbReadOnly:
+    transport = "adb-dd"
+
     def __init__(self, adb, serial):
         self.command = [str(adb), "-s", serial]
         self.pid = None
@@ -119,6 +123,9 @@ class AdbReadOnly:
             pos += n
         return result
 
+    def close(self):
+        pass
+
     def read(self, addr, size):
         return self.read_many([(addr, size)])[0]
 
@@ -128,6 +135,126 @@ class AdbReadOnly:
     def class_identity(self, klass):
         name, ns = struct.unpack("<QQ", self.read(klass + 16, 16))
         return tuple(self.read(p, 96).split(b"\0", 1)[0].decode("ascii") for p in (name, ns))
+
+
+class MemsrvReadOnly(AdbReadOnly):
+    """Reuse the upstream native binary in a bounded single-client session.
+
+    No native service discovery, root restart, generic scan API or persistent
+    Android TCP listener. The host still validates the same observation fields.
+    """
+    transport = "memsrv-v5"
+
+    def __init__(self, adb, serial, binary, digest):
+        super().__init__(adb, serial)
+        self.binary = Path(binary)
+        self.digest = digest
+        self.directory = None
+        self.port = None
+        self.child = None
+        self.sock = None
+
+    def bind(self, expected):
+        super().bind(expected)
+        raw = self.binary.read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == self.digest,
+                "helper_digest_mismatch")
+        require(raw[:6] == b"\x7fELF\x02\x01" and len(raw) >= 20
+                and int.from_bytes(raw[18:20], "little") in (62, 183),
+                "helper_abi_mismatch")
+        require(self.text("shell", "id -u").strip() == "0",
+                "existing_root_unavailable")
+        d = self.text("shell", "mktemp -d /data/local/tmp/ak-observe-XXXXXXXX").strip()
+        require(re.fullmatch(r"/data/local/tmp/ak-observe-[A-Za-z0-9]{8}", d),
+                "invalid_temporary_directory")
+        self.directory = d
+        remote, path = d + "/memsrv", d + "/channel"
+        self.run("push", str(self.binary), remote, timeout=30)
+        require(self.text("shell", "sha256sum " + remote).split()[0] == self.digest,
+                "remote_helper_digest_mismatch")
+        self.run("shell", "chmod", "700", remote)
+        require(self.identity() == expected, "process_identity_changed")
+        # A single connection only. A device-side time limit also bounds
+        # orphan lifetime if the host unexpectedly disappears.
+        command = f"exec toybox timeout 90 toybox nc -U -l -s {path} {remote} {self.pid}"
+        self.child = subprocess.Popen(self.command + ["shell", "-T", command],
+                                      stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(40):
+            require(self.child.poll() is None, "native_helper_exited")
+            if self.text("shell", "test -S " + path + " && echo ready || echo pending").strip() == "ready":
+                break
+            time.sleep(.05)
+        else:
+            raise Unavailable("native_socket_not_ready")
+        port = self.text("forward", "tcp:0", "localfilesystem:" + path).strip()
+        require(port.isdecimal() and 0 < int(port) < 65536, "invalid_forward_port")
+        self.port = port
+        self.sock = socket.create_connection(("127.0.0.1", int(port)), timeout=3)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        require(self._exact(8) == b"AKMSRV5\n", "native_protocol_mismatch")
+
+    def _exact(self, size):
+        out = bytearray()
+        while len(out) < size:
+            data = self.sock.recv(size - len(out))
+            require(bool(data), "native_eof")
+            out.extend(data)
+        return bytes(out)
+
+    def read_many(self, requests):
+        require(0 < len(requests) <= 64, "read_count_limit")
+        for addr, size in requests:
+            require(type(addr) is int and type(size) is int and 0 < size <= 192
+                    and any(a <= addr and addr + size <= z for a, z in self.regions),
+                    "unmapped_read")
+        require(self.sock is not None, "native_channel_closed")
+        try:
+            self.sock.sendall(struct.pack("<QQ", 0xfffffffffffffffe, len(requests))
+                              + b"".join(struct.pack("<QQ", *r) for r in requests))
+            count = struct.unpack("<Q", self._exact(8))[0]
+            require(count == len(requests), "native_count_mismatch")
+            sizes = struct.unpack("<" + "q"*count, self._exact(8*count))
+            require(sizes == tuple(size for _, size in requests), "short_native_read")
+            return [self._exact(size) for size in sizes]
+        except (Unavailable, OSError, struct.error):
+            self.sock.close()
+            self.sock = None
+            raise
+
+    def close(self):
+        errors = []
+        if self.sock is not None:
+            try:
+                self.sock.sendall(struct.pack("<Q", 0))
+            except OSError:
+                pass
+            finally:
+                self.sock.close()
+                self.sock = None
+        if self.port is not None:
+            try:
+                self.run("forward", "--remove", "tcp:" + self.port)
+                self.port = None
+            except (Unavailable, OSError, subprocess.SubprocessError):
+                errors.append("forward_cleanup_failed")
+        if self.child is not None:
+            try:
+                self.child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.child.kill()
+                self.child.wait(timeout=3)
+                errors.append("remote_exit_unconfirmed")
+            self.child = None
+        if self.directory is not None:
+            try:
+                self.run("shell", "rm", "-f", self.directory + "/memsrv",
+                         self.directory + "/channel")
+                self.run("shell", "rmdir", self.directory)
+                self.directory = None
+            except (Unavailable, OSError, subprocess.SubprocessError):
+                errors.append("temporary_helper_cleanup_failed")
+        require(not errors, ",".join(errors))
 
 
 def decode_clock(frame_raw, fp_raw, float_raw, delta_raw):
@@ -240,26 +367,45 @@ def main():
     p.add_argument("--serial", required=True)
     p.add_argument("--binding", required=True)
     p.add_argument("--sha256", required=True)
+    p.add_argument("--memsrv", help="source-built native helper binary")
+    p.add_argument("--memsrv-sha256", help="independently pinned helper digest")
     p.add_argument("--samples", type=int, default=10)
     p.add_argument("--hz", type=float, default=5)
     a = p.parse_args()
+    io = None
+    status = 0
     try:
         require(1 <= a.samples <= 300 and math.isfinite(a.hz) and 1 <= a.hz <= 10,
                 "bounded_polling_required")
-        reader = Reader(AdbReadOnly(a.adb, a.serial), load_binding(a.binding, a.sha256))
+        require(bool(a.memsrv) == bool(a.memsrv_sha256), "helper_and_digest_required")
+        if a.memsrv:
+            require(a.samples / a.hz <= 60, "native_session_limit")
+            io = MemsrvReadOnly(a.adb, a.serial, a.memsrv, a.memsrv_sha256)
+        else:
+            io = AdbReadOnly(a.adb, a.serial)
+        reader = Reader(io, load_binding(a.binding, a.sha256))
+        for i in range(a.samples):
+            start = time.monotonic()
+            row = reader.sample()
+            row["transport"] = io.transport
+            print(json.dumps(row, allow_nan=False, separators=(",", ":")), flush=True)
+            if i+1 < a.samples:
+                time.sleep(max(0, 1/a.hz - (time.monotonic()-start)))
     except (Unavailable, OSError, ValueError, UnicodeError, struct.error,
             subprocess.SubprocessError, IndexError, KeyError, TypeError) as exc:
         reason = str(exc) if isinstance(exc, Unavailable) else "startup_validation_failed"
         print(json.dumps({"version": 1, "source": "en37.7.41-readonly-experimental",
                           "status": "unavailable", "reason": reason, "battle_id": None,
                           "stage": {}, "collections": {}}), flush=True)
-        return 2
-    for i in range(a.samples):
-        start = time.monotonic()
-        print(json.dumps(reader.sample(), allow_nan=False, separators=(",", ":")), flush=True)
-        if i+1 < a.samples:
-            time.sleep(max(0, 1/a.hz - (time.monotonic()-start)))
-    return 0
+        status = 2
+    finally:
+        if io is not None:
+            try:
+                io.close()
+            except (Unavailable, OSError, subprocess.SubprocessError) as exc:
+                print(json.dumps({"status": "cleanup_failed", "reason": str(exc)}), flush=True)
+                status = 3
+    return status
 
 
 if __name__ == "__main__":

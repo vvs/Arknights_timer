@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from tools.game_update.en_live_reader import (
-    AdbReadOnly, APK_HASHES, META_HASH, PACKAGE, Reader, Unavailable,
+    AdbReadOnly, APK_HASHES, META_HASH, PACKAGE, Reader, Unavailable, MemsrvReadOnly,
     decode_clock, load_binding,
 )
 
@@ -198,6 +198,81 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(Unavailable,"apk_digest_mismatch"):
             io.verify_build()
 
+
+class FakeSocket:
+    def __init__(self, response):
+        self.response = bytearray(response)
+        self.sent = []
+        self.closed = False
+
+    def sendall(self, value):
+        self.sent.append(value)
+
+    def recv(self, size):
+        # Exercise fragmented stream delivery.
+        n = min(size, 3)
+        data = bytes(self.response[:n])
+        del self.response[:n]
+        return data
+
+    def close(self):
+        self.closed = True
+
+
+class NativeTransportTests(unittest.TestCase):
+    def fixture(self, response):
+        io = MemsrvReadOnly("fake", "fixture", "fake", "0"*64)
+        io.regions = [(0x1000, 0x2000)]
+        sock = FakeSocket(response)
+        io.sock = sock
+        return io, sock
+
+    def test_fragmented_binary_response(self):
+        data = b"\x00\n\r\xff"
+        io, sock = self.fixture(struct.pack("<Qq", 1, len(data))+data)
+        self.assertEqual(io.read_many([(0x1000,4)]), [data])
+        self.assertEqual(len(sock.sent),1)
+        io.close()
+        self.assertTrue(sock.closed)
+
+    def test_multiple_reads(self):
+        io, sock = self.fixture(struct.pack("<Qqq",2,4,8)+b"abcd"+b"12345678")
+        self.assertEqual(io.read_many([(0x1000,4),(0x1100,8)]),[b"abcd",b"12345678"])
+        self.assertFalse(sock.closed)
+
+    def test_unmapped_rejected_before_io(self):
+        io, sock = self.fixture(b"")
+        with self.assertRaisesRegex(Unavailable,"unmapped_read"):
+            io.read_many([(0x1fff,4)])
+        self.assertEqual(sock.sent,[])
+
+    def test_wrong_response_count_closes_channel(self):
+        io, sock = self.fixture(struct.pack("<Q",2))
+        with self.assertRaisesRegex(Unavailable,"native_count_mismatch"):
+            io.read_many([(0x1000,4)])
+        self.assertTrue(sock.closed)
+        self.assertIsNone(io.sock)
+
+    def test_negative_or_short_native_read(self):
+        for size in (-5,3):
+            with self.subTest(size=size):
+                io, sock = self.fixture(struct.pack("<Qq",1,size))
+                with self.assertRaisesRegex(Unavailable,"short_native_read"):
+                    io.read_many([(0x1000,4)])
+                self.assertTrue(sock.closed)
+
+    def test_eof_never_publishes_partial(self):
+        io, sock = self.fixture(struct.pack("<Qq",1,4)+b"ab")
+        with self.assertRaisesRegex(Unavailable,"native_eof"):
+            io.read_many([(0x1000,4)])
+        self.assertIsNone(io.sock)
+        self.assertTrue(sock.closed)
+
+    def test_closed_channel_not_reopened(self):
+        io, sock = self.fixture(b"")
+        io.close()
+        with self.assertRaisesRegex(Unavailable,"native_channel_closed"):
+            io.read_many([(0x1000,4)])
 
 if __name__ == "__main__":
     unittest.main()
